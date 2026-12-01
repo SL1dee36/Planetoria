@@ -9,6 +9,10 @@ import { PlayerController } from './planet/PlayerController.js';
 import { SphericalGrid } from './grid/SphericalGrid.js';
 import { PlanetRaycaster } from './grid/PlanetRaycaster.js';
 import { GridCursor } from './grid/GridCursor.js';
+import { SimulationClock } from './sim/SimulationClock.js';
+import { ResourceField } from './planet/ResourceField.js';
+import { ItemRegistry } from './data/ItemRegistry.js';
+import { RecipeRegistry } from './data/RecipeRegistry.js';
 
 // 1. Инициализация ядра движка
 const engine = new Engine('gameCanvas');
@@ -103,15 +107,33 @@ playerObj.addComponent(SunShadowFollower);
 engine.setPlayer(playerObj);
 engine.addGameObject(playerObj);
 
-// 6. Сферическая строительная сетка (1024x1024 на грань -> шаг ~3.07 м), Raycaster и курсор
+// 6. Сферическая строительная сетка (1024x1024 на грань -> шаг ~3.07 м), Raycaster, ресурсы и симуляция
 const sphericalGrid = new SphericalGrid(planet, 1024);
 const planetRaycaster = new PlanetRaycaster(planet, sphericalGrid, 42.0);
+
+const resourceFieldObj = new GameObject('ResourceField');
+const resourceField = resourceFieldObj.addComponent(ResourceField, {
+    planet,
+    grid: sphericalGrid,
+    seed: 7731,
+    patchCount: 260,
+    renderDistance: 320
+});
+engine.addGameObject(resourceFieldObj);
+
+const simObj = new GameObject('SimulationClock');
+const simClock = simObj.addComponent(SimulationClock, {
+    tickRate: 30,
+    maxTicksPerFrame: 5
+});
+engine.addGameObject(simObj);
 
 const cursorObj = new GameObject('GridCursor');
 cursorObj.addComponent(GridCursor, {
     grid: sphericalGrid,
     raycaster: planetRaycaster,
-    playerObject: playerObj
+    playerObject: playerObj,
+    resourceField
 });
 engine.addGameObject(cursorObj);
 
@@ -163,6 +185,28 @@ engine.addGameObject(cursorObj);
         playerController.jumpSpeed = val;
         syncJumpUI(val);
         dbg.log(`Jump = ${val}`, 'success');
+    });
+
+    dbg.registerCommand('sim', 'Управление симуляцией: sim [pause|resume|speed <x>|info]', (args) => {
+        const sub = args[0]?.toLowerCase();
+        if (sub === 'pause') {
+            simClock.isPaused = true;
+            dbg.log('Симуляция на паузе.', 'warn');
+        } else if (sub === 'resume') {
+            simClock.isPaused = false;
+            dbg.log('Симуляция возобновлена.', 'success');
+        } else if (sub === 'speed') {
+            const mult = parseFloat(args[1]);
+            if (!Number.isNaN(mult) && mult > 0) {
+                simClock.timeScale = mult;
+                dbg.log(`Скорость симуляции: x${mult}`, 'success');
+            }
+        } else {
+            dbg.log(
+                `Tick #${simClock.tickCount} | TPS: ${simClock.actualTps} | Items: ${ItemRegistry.getAll().length} | Recipes: ${RecipeRegistry.getAll().length} | Жилы: ${resourceField.deposits.size} ячеек`,
+                'info'
+            );
+        }
     });
 }
 

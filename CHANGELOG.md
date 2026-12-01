@@ -5,6 +5,19 @@
 
 ---
 
+## [v0.3.0] — 2026-12-01
+
+### Добавлено
+- `SimulationClock` (`src/sim/SimulationClock.js`): независимый от FPS цикл симуляции с фиксированным шагом (30 TPS), аккумулятором `deltaTime` и защитой от spiral of death.
+- Реестры данных: `ItemRegistry` (`src/data/ItemRegistry.js`) и `RecipeRegistry` (`src/data/RecipeRegistry.js`) для руд, слитков, деталей и рецептов переработки.
+- `ResourceField` (`src/planet/ResourceField.js`): детерминированная генерация ресурсных жил (железо, медь, уголь, камень) на сферической сетке со стартовыми жилами у полюса спавна и пакетным рендером через `THREE.InstancedMesh` (1 draw call).
+- Отображение информации о жиле под курсором в `GridCursor` и консольная команда `sim [pause|resume|speed <x>|info]`.
+
+### Исправлено (LuminaEngine)
+- `DebugConsole`: при закрытии консоли по `~` курсор автоматически возвращается в игру (`inputManager.lock()`).
+
+---
+
 ## [v0.2.1] — 2026-12-01
 
 ### Добавлено (LuminaEngine)

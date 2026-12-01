@@ -194,13 +194,20 @@ export class DebugConsole {
         setTimeout(() => this._inputEl.focus(), 0);
     }
 
-    close() {
+    close(relockPointer = true) {
         if (!this.isOpen) return;
         this.isOpen = false;
         this._rootEl.style.display = 'none';
         this._inputEl.blur();
         this.engine.inputManager.isUIOpen = false;
         this.engine.inputManager.isPaused = false;
+        if (relockPointer) {
+            try {
+                this.engine.inputManager.lock();
+            } catch (_) {
+                // Игнорируем отказ браузера (например, если закрыто по Escape)
+            }
+        }
     }
 
     toggle() {

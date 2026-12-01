@@ -4,6 +4,7 @@
 
 import * as THREE from 'three';
 import { Component } from '../../kernel/lumina/index.js';
+import { ItemRegistry } from '../data/ItemRegistry.js';
 
 export class GridCursor extends Component {
     /**
@@ -15,6 +16,7 @@ export class GridCursor extends Component {
         this.grid = options.grid;
         this.raycaster = options.raycaster;
         this.playerObject = options.playerObject ?? null;
+        this.resourceField = options.resourceField ?? null;
 
         this.isBuildMode = true;
         this.rotationIndex = 0; // 0..3 (по 90° вокруг нормали сферы)
@@ -137,7 +139,15 @@ export class GridCursor extends Component {
         }
         const cellText = this.grid.formatCell(hit.cell);
         const rangeText = hit.inRange ? 'OK' : 'Далеко';
+        let resText = '';
+        if (this.resourceField) {
+            const dep = this.resourceField.getDepositAt(hit.cell.cellId);
+            if (dep) {
+                const item = ItemRegistry.get(dep.itemId);
+                resText = ` | Жила: ${item ? item.name : dep.itemId} (${dep.amount})`;
+            }
+        }
         this._debugGridEl.textContent =
-            `Ячейка: ${cellText} | Поворот: ${this.rotationIndex * 90}° | Дист: ${hit.distance.toFixed(1)} м (${rangeText})`;
+            `Ячейка: ${cellText} | Поворот: ${this.rotationIndex * 90}° | Дист: ${hit.distance.toFixed(1)} м (${rangeText})${resText}`;
     }
 }
