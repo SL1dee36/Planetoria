@@ -18,13 +18,14 @@ export class BuildingManager extends Component {
         this.grid = options.grid;
         this.resourceField = options.resourceField;
         this.simClock = options.simClock;
+        this.powerGrid = options.powerGrid ?? null;
         this.renderDistance = options.renderDistance ?? 350;
         this.maxInstancesPerType = options.maxInstancesPerType ?? 1024;
 
         /** @type {Map<number, BuildingInstance>} cellId -> BuildingInstance */
         this.buildings = new Map();
         this._nextId = 1;
-        this._simContext = { resourceField: this.resourceField };
+        this._simContext = { resourceField: this.resourceField, powerSatisfaction: 1.0 };
 
         /** @type {Map<string, THREE.InstancedMesh>} */
         this._meshesByType = new Map();
@@ -52,6 +53,9 @@ export class BuildingManager extends Component {
      */
     tick() {
         for (const building of this.buildings.values()) {
+            this._simContext.powerSatisfaction = this.powerGrid
+                ? this.powerGrid.getSatisfactionForBuilding(building)
+                : 1.0;
             building.tick(this._simContext);
         }
     }
@@ -172,6 +176,7 @@ export class BuildingManager extends Component {
 
         this.buildings.set(cell.cellId, instance);
         this._updateConveyorShapesAround(cell.faceId, cell.u, cell.v);
+        if (this.powerGrid) this.powerGrid.markDirty();
         this._dirty = true;
         return instance;
     }
@@ -185,6 +190,7 @@ export class BuildingManager extends Component {
 
         this.buildings.delete(cellId);
         this._updateConveyorShapesAround(existing.faceId, existing.u, existing.v);
+        if (this.powerGrid) this.powerGrid.markDirty();
         this._dirty = true;
         return existing;
     }
@@ -293,8 +299,9 @@ export class BuildingManager extends Component {
             mesh.setMatrixAt(idx, this._tmpMatrix);
             this._typeCounts.set(meshKey, idx + 1);
 
-            // Выходной порт не рисуется для склада и конвейера (у конвейера стрелка в геометрии)
-            if (building.typeId !== 'storage' && building.typeId !== 'conveyor' && portCount < this._portMesh.instanceMatrix.count) {
+            // Выходной порт рисуется только для производственных машин и бура
+            const hasPort = building.typeId === 'miner' || building.typeId === 'smelter' || building.typeId === 'assembler';
+            if (hasPort && portCount < this._portMesh.instanceMatrix.count) {
                 this._portMesh.setMatrixAt(portCount, this._tmpMatrix);
                 portCount++;
             }

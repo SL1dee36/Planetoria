@@ -15,9 +15,10 @@ export class InventoryUI {
      * @param {Engine} engine
      * @param {PlayerInventory} inventory
      */
-    constructor(engine, inventory) {
+    constructor(engine, inventory, powerGrid = null) {
         this.engine = engine;
         this.inventory = inventory;
+        this.powerGrid = powerGrid;
 
         this.isOpen = false;
         this.inspectedBuilding = null;
@@ -236,8 +237,58 @@ export class InventoryUI {
 
         const header = document.createElement('div');
         header.style.cssText = 'display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #263142; padding-bottom: 8px; padding-right: 22px;';
-        header.innerHTML = `<strong style="color:#38bdf8;letter-spacing:0.6px;font-size:13px;">${def.name.toUpperCase()} #${b.id}</strong><span style="font-size:11px;padding:2px 8px;border-radius:4px;background:${b.isWorking ? 'rgba(34,197,94,0.2)' : 'rgba(148,163,184,0.15)'};color:${b.isWorking ? '#4ade80' : '#94a3b8'};">${b.isWorking ? 'АКТИВНО' : 'ОЖИДАНИЕ'}</span>`;
+        const needsPower = (def.powerDemand ?? 0) > 0;
+        const satPct = Math.round((b.powerSatisfaction ?? 0) * 100);
+        const statusText = (needsPower && !b.isPowered)
+            ? 'НЕТ ЭНЕРГИИ'
+            : (b.isWorking ? `АКТИВНО (${satPct}%)` : 'ОЖИДАНИЕ');
+        const statusColor = (needsPower && !b.isPowered) ? '#f87171' : (b.isWorking ? '#4ade80' : '#94a3b8');
+        header.innerHTML = `<strong style="color:#38bdf8;letter-spacing:0.6px;font-size:13px;">${def.name.toUpperCase()} #${b.id}</strong><span style="font-size:11px;padding:2px 8px;border-radius:4px;background:rgba(15,23,42,0.7);color:${statusColor};">${statusText}</span>`;
         this._buildingPanel.appendChild(header);
+
+        // Энергоузел (Солнечная панель / ЛЭП)
+        if (b.typeId === 'solar_panel' || b.typeId === 'power_pole') {
+            const info = this.powerGrid ? this.powerGrid.getSubnetInfo(b) : null;
+            const infoBox = document.createElement('div');
+            infoBox.style.cssText = 'background:#0d121a;padding:12px;border-radius:6px;border:1px solid #263142;font-size:12px;line-height:1.6;';
+            if (!info) {
+                infoBox.innerHTML = '<span style="color:#f87171;">Не подключено к сети ЛЭП (поставьте ЛЭП в радиусе 20 м)</span>';
+            } else {
+                infoBox.innerHTML = `
+                    <div>Опор ЛЭП в подсети: <strong>${info.poles.length}</strong></div>
+                    <div>Выработка: <strong style="color:#4ade80;">${Math.round(info.supply)} кВт</strong></div>
+                    <div>Потребление: <strong style="color:#f59e0b;">${Math.round(info.demand)} кВт</strong></div>
+                    <div>Запитка: <strong>${Math.round(info.satisfaction * 100)}%</strong></div>
+                `;
+            }
+            this._buildingPanel.appendChild(infoBox);
+            return;
+        }
+
+        // Сортировщик: выбор фильтра предмета
+        if (b.typeId === 'inserter') {
+            const filtLabel = document.createElement('div');
+            filtLabel.textContent = 'Фильтр сортировщика:';
+            filtLabel.style.cssText = 'font-size:12px;color:#94a3b8;';
+            this._buildingPanel.appendChild(filtLabel);
+
+            const filtGrid = document.createElement('div');
+            filtGrid.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;';
+            const options = [{ id: null, name: 'Без фильтра' }, ...ItemRegistry.getAll()];
+            for (const opt of options) {
+                const btn = document.createElement('button');
+                btn.textContent = opt.name;
+                const active = b.filterItemId === opt.id;
+                btn.style.cssText = `padding:5px 8px;border-radius:4px;font-size:11px;cursor:pointer;border:1px solid ${active ? '#10b981' : '#334155'};background:${active ? 'rgba(16,185,129,0.22)' : '#1e293b'};color:#e2e8f0;`;
+                btn.addEventListener('click', () => {
+                    b.filterItemId = opt.id;
+                    this.render();
+                });
+                filtGrid.appendChild(btn);
+            }
+            this._buildingPanel.appendChild(filtGrid);
+            return;
+        }
 
         // Склад (16 слотов + кнопка "Забрать всё")
         if (b.typeId === 'storage') {

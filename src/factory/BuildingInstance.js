@@ -23,6 +23,9 @@ export class BuildingInstance {
         this.recipeId = def?.defaultRecipeId ?? null;
         this.progressTicks = 0;
         this.isWorking = false;
+        this.powerSatisfaction = 1.0;
+        this.isPowered = true;
+        this.filterItemId = null; // Опциональный фильтр для сортировщика
 
         /** @type {Map<string, number>} */
         this.inputs = new Map();
@@ -32,20 +35,24 @@ export class BuildingInstance {
 
     /**
      * Один логический тик симуляции (30 TPS).
-     * @param {{ resourceField: ResourceField }} context
+     * @param {{ resourceField: ResourceField, powerSatisfaction?: number }} context
      */
     tick(context) {
         const def = BuildingRegistry.get(this.typeId);
         if (!def) return;
 
+        const sat = context.powerSatisfaction ?? 1.0;
+        this.powerSatisfaction = sat;
+        this.isPowered = sat > 0.001;
+
         if (this.typeId === 'miner') {
-            this._tickMiner(def, context.resourceField);
+            this._tickMiner(def, context.resourceField, sat);
         } else if (this.typeId === 'smelter' || this.typeId === 'assembler') {
-            this._tickCrafter(def);
+            this._tickCrafter(def, sat);
         }
     }
 
-    _tickMiner(def, resourceField) {
+    _tickMiner(def, resourceField, sat) {
         const deposit = resourceField.getDepositAt(this.cellId);
         if (!deposit || deposit.amount <= 0) {
             this.isWorking = false;
@@ -58,11 +65,16 @@ export class BuildingInstance {
             return;
         }
 
+        if (sat <= 0.001) {
+            this.isWorking = false;
+            return;
+        }
+
         this.isWorking = true;
-        this.progressTicks++;
+        this.progressTicks += sat;
 
         if (this.progressTicks >= def.extractIntervalTicks) {
-            this.progressTicks = 0;
+            this.progressTicks -= def.extractIntervalTicks;
             const extracted = resourceField.extractFrom(this.cellId, 1);
             if (extracted > 0) {
                 this.outputs.set(deposit.itemId, currentOut + extracted);
@@ -70,7 +82,7 @@ export class BuildingInstance {
         }
     }
 
-    _tickCrafter(def) {
+    _tickCrafter(def, sat) {
         const recipe = this.recipeId ? RecipeRegistry.get(this.recipeId) : null;
         if (!recipe) {
             this.isWorking = false;
@@ -94,11 +106,16 @@ export class BuildingInstance {
             }
         }
 
+        if (sat <= 0.001) {
+            this.isWorking = false;
+            return;
+        }
+
         this.isWorking = true;
-        this.progressTicks++;
+        this.progressTicks += sat;
 
         if (this.progressTicks >= recipe.durationTicks) {
-            this.progressTicks = 0;
+            this.progressTicks -= recipe.durationTicks;
 
             for (let i = 0; i < recipe.inputs.length; i++) {
                 const req = recipe.inputs[i];

@@ -282,6 +282,70 @@ export function createConveyorTurnRightGeometry() {
     return mergeBufferGeometries(parts);
 }
 
+export function createInserterGeometry() {
+    const parts = [];
+
+    const base = new THREE.CylinderGeometry(0.48, 0.58, 0.35, 8);
+    base.translate(0, 0.175, 0);
+    parts.push(base);
+
+    const turret = new THREE.BoxGeometry(0.45, 0.55, 0.55);
+    turret.translate(0, 0.62, 0);
+    parts.push(turret);
+
+    const arm = new THREE.BoxGeometry(0.22, 0.22, 1.5);
+    arm.translate(0, 0.95, -0.3);
+    parts.push(arm);
+
+    const claw = new THREE.ConeGeometry(0.24, 0.45, 4);
+    claw.rotateX(-Math.PI * 0.5);
+    claw.translate(0, 0.95, -1.15);
+    parts.push(claw);
+
+    return mergeBufferGeometries(parts);
+}
+
+export function createSolarPanelGeometry() {
+    const parts = [];
+
+    const base = new THREE.CylinderGeometry(0.6, 0.75, 0.3, 8);
+    base.translate(0, 0.15, 0);
+    parts.push(base);
+
+    const stand = new THREE.CylinderGeometry(0.18, 0.22, 1.1, 8);
+    stand.translate(0, 0.75, 0);
+    parts.push(stand);
+
+    const panel = new THREE.BoxGeometry(2.3, 0.12, 2.3);
+    panel.rotateX(0.25);
+    panel.translate(0, 1.38, 0);
+    parts.push(panel);
+
+    return mergeBufferGeometries(parts);
+}
+
+export function createPowerPoleGeometry() {
+    const parts = [];
+
+    const base = new THREE.BoxGeometry(0.85, 0.35, 0.85);
+    base.translate(0, 0.175, 0);
+    parts.push(base);
+
+    const mast = new THREE.CylinderGeometry(0.14, 0.28, 4.6, 6);
+    mast.translate(0, 2.5, 0);
+    parts.push(mast);
+
+    const crossArm = new THREE.BoxGeometry(1.2, 0.16, 0.2);
+    crossArm.translate(0, 4.5, 0);
+    parts.push(crossArm);
+
+    const coil = new THREE.SphereGeometry(0.26, 8, 6);
+    coil.translate(0, 4.95, 0);
+    parts.push(coil);
+
+    return mergeBufferGeometries(parts);
+}
+
 export function createBuildingGeometry(typeId) {
     switch (typeId) {
         case 'miner': return createMinerGeometry();
@@ -291,6 +355,9 @@ export function createBuildingGeometry(typeId) {
         case 'conveyor': return createConveyorGeometry();
         case 'conveyor_left': return createConveyorTurnLeftGeometry();
         case 'conveyor_right': return createConveyorTurnRightGeometry();
+        case 'inserter': return createInserterGeometry();
+        case 'solar_panel': return createSolarPanelGeometry();
+        case 'power_pole': return createPowerPoleGeometry();
         default: return new THREE.BoxGeometry(2, 2, 2);
     }
 }
