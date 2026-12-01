@@ -1,89 +1,80 @@
 // src/main.js
-// Точка входа игры Planetoria: инициализация LuminaEngine, сцены, планеты и игрока.
+// Точка входа игры Planetoria: инициализация LuminaEngine, сцены, планеты R=2000м и игрока от 1-го лица.
 
 import * as THREE from 'three';
-import { Engine, GameObject } from '../kernel/lumina/index.js';
+import { Engine, GameObject, Component } from '../kernel/lumina/index.js';
 import { Planet } from './planet/Planet.js';
 import { SphericalBody } from './planet/SphericalBody.js';
 import { PlayerController } from './planet/PlayerController.js';
+import { SphericalGrid } from './grid/SphericalGrid.js';
+import { PlanetRaycaster } from './grid/PlanetRaycaster.js';
+import { GridCursor } from './grid/GridCursor.js';
 
 // 1. Инициализация ядра движка
 const engine = new Engine('gameCanvas');
 engine.renderer.scene.background = new THREE.Color(0x04070d);
-engine.renderer.camera.far = 5000;
+engine.renderer.camera.near = 0.25;
+engine.renderer.camera.far = 6000;
 engine.renderer.camera.updateProjectionMatrix();
 
-// 2. Космическое освещение (Солнце + мягкий космический свет)
+// 2. Космическое освещение (Солнце сопровождает игрока по орбите)
 const ambientLight = new THREE.AmbientLight(0x88aadd, 0.45);
 engine.renderer.scene.add(ambientLight);
 
+const sunDir = new THREE.Vector3(0.65, 0.55, 0.52).normalize();
 const sunLight = new THREE.DirectionalLight(0xfff4e0, 1.8);
-sunLight.position.set(120, 90, 100);
 sunLight.castShadow = true;
 sunLight.shadow.mapSize.set(2048, 2048);
 sunLight.shadow.bias = -0.0005;
 sunLight.shadow.normalBias = 0.14;
 sunLight.shadow.radius = 4.0;
-sunLight.shadow.camera.near = 20;
-sunLight.shadow.camera.far = 300;
-const d = 70;
-sunLight.shadow.camera.left = -d;
-sunLight.shadow.camera.right = d;
-sunLight.shadow.camera.top = d;
-sunLight.shadow.camera.bottom = -d;
+sunLight.shadow.camera.near = 10;
+sunLight.shadow.camera.far = 450;
+const shadowExtent = 120;
+sunLight.shadow.camera.left = -shadowExtent;
+sunLight.shadow.camera.right = shadowExtent;
+sunLight.shadow.camera.top = shadowExtent;
+sunLight.shadow.camera.bottom = -shadowExtent;
 engine.renderer.scene.add(sunLight);
+engine.renderer.scene.add(sunLight.target);
 
-// 3. Звездный фон (простое облако точек)
+// 3. Звездный фон
 {
-    const starCount = 1200;
+    const starCount = 1500;
     const starPositions = new Float32Array(starCount * 3);
     for (let i = 0; i < starCount; i++) {
         const theta = Math.random() * Math.PI * 2;
         const phi = Math.acos(2 * Math.random() - 1);
-        const r = 800 + Math.random() * 400;
+        const r = 3500 + Math.random() * 1500;
         starPositions[i * 3]     = r * Math.sin(phi) * Math.cos(theta);
         starPositions[i * 3 + 1] = r * Math.sin(phi) * Math.sin(theta);
         starPositions[i * 3 + 2] = r * Math.cos(phi);
     }
     const starGeo = new THREE.BufferGeometry();
     starGeo.setAttribute('position', new THREE.BufferAttribute(starPositions, 3));
-    const starMat = new THREE.PointsMaterial({ color: 0xddeeff, size: 1.8, sizeAttenuation: true });
+    const starMat = new THREE.PointsMaterial({ color: 0xddeeff, size: 4.5, sizeAttenuation: true });
     engine.renderer.scene.add(new THREE.Points(starGeo, starMat));
 }
 
-// 4. Создание сферической планеты
+// 4. Создание крупной сферической планеты (R = 2000 м)
 const planetObj = new GameObject('Exoplanet_Alpha');
 const planet = planetObj.addComponent(Planet, {
-    radius: 45,
-    chunkWorldSize: 24,
-    maxChunksPerFrame: 5,
-    noiseScale: 2.2,
-    heightAmplitude: 3.2,
+    radius: 2000,
+    chunkWorldSize: 32,
+    viewRadius: 380,
+    maxChunksPerFrame: 6,
+    noiseScale: 14.0,
+    heightAmplitude: 16.0,
     gravity: 32.0,
     seed: 4201
 });
 engine.addGameObject(planetObj);
 
-// 5. Создание игрока (инженер-робот / капсула) на северном полюсе планеты
+// 5. Создание игрока (вид от первого лица) на северном полюсе планеты
 const playerObj = new GameObject('Player');
 
-const bodyMesh = new THREE.Mesh(
-    new THREE.CapsuleGeometry(0.45, 1.0, 6, 12),
-    new THREE.MeshStandardMaterial({ color: 0x3b82f6, roughness: 0.4, metalness: 0.3 })
-);
-bodyMesh.castShadow = true;
-playerObj.transform.add(bodyMesh);
-
-// Небольшой визор спереди (-Z), чтобы видеть направление взгляда игрока
-const visorMesh = new THREE.Mesh(
-    new THREE.BoxGeometry(0.55, 0.25, 0.3),
-    new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x0284c7, emissiveIntensity: 0.8 })
-);
-visorMesh.position.set(0, 0.45, -0.38);
-playerObj.transform.add(visorMesh);
-
 const spawnDir = new THREE.Vector3(0, 1, 0);
-const spawnHeight = planet.getSurfaceRadiusAt(spawnDir) + 4.0;
+const spawnHeight = planet.getSurfaceRadiusAt(spawnDir) + 2.5;
 playerObj.transform.position.copy(spawnDir).multiplyScalar(spawnHeight);
 
 playerObj.addComponent(SphericalBody, {
@@ -92,14 +83,37 @@ playerObj.addComponent(SphericalBody, {
     friction: 0.22
 });
 playerObj.addComponent(PlayerController, {
-    moveSpeed: 12.0,
-    sprintMultiplier: 1.8,
-    jumpSpeed: 12.0,
-    cameraDistance: 16.0
+    moveSpeed: 14.0,
+    sprintMultiplier: 2.0,
+    jumpSpeed: 13.5,
+    eyeOffset: 0.75
 });
+
+// Компонент сопровождения теневой камеры Солнца за игроком на сфере R=2000м
+class SunShadowFollower extends Component {
+    update() {
+        const pos = this.transform.position;
+        sunLight.target.position.copy(pos);
+        sunLight.position.copy(pos).addScaledVector(sunDir, 220);
+        sunLight.target.updateMatrixWorld();
+    }
+}
+playerObj.addComponent(SunShadowFollower);
 
 engine.setPlayer(playerObj);
 engine.addGameObject(playerObj);
 
-// 6. Запуск цикла симуляции и рендера
+// 6. Сферическая строительная сетка (1024x1024 на грань -> шаг ~3.07 м), Raycaster и курсор
+const sphericalGrid = new SphericalGrid(planet, 1024);
+const planetRaycaster = new PlanetRaycaster(planet, sphericalGrid, 42.0);
+
+const cursorObj = new GameObject('GridCursor');
+cursorObj.addComponent(GridCursor, {
+    grid: sphericalGrid,
+    raycaster: planetRaycaster,
+    playerObject: playerObj
+});
+engine.addGameObject(cursorObj);
+
+// 7. Запуск цикла симуляции и рендера
 engine.start();

@@ -36,14 +36,32 @@
             user-select: none;
         }
         #hud-overlay strong { color: #7cc4ff; }
+        #crosshair {
+            position: fixed;
+            top: 50%;
+            left: 50%;
+            width: 14px;
+            height: 14px;
+            transform: translate(-50%, -50%);
+            pointer-events: none;
+        }
+        #crosshair::before, #crosshair::after {
+            content: '';
+            position: absolute;
+            background: rgba(124, 196, 255, 0.75);
+        }
+        #crosshair::before { top: 6px; left: 0; width: 14px; height: 2px; }
+        #crosshair::after  { top: 0; left: 6px; width: 2px; height: 14px; }
     </style>
 </head>
 <body>
     <canvas id="gameCanvas"></canvas>
+    <div id="crosshair"></div>
     <div id="hud-overlay">
-        <div><strong>Planetoria</strong> — Шаг 1: Сфера (Marching Cubes) и гравитация</div>
-        <div>Клик по экрану — захват камеры | WASD — движение | Shift — спринт | Space — прыжок | Колесо — зум</div>
+        <div><strong>Planetoria</strong> — Шаг 2: 1-е лицо, планета R=2000м и сферическая сетка</div>
+        <div>WASD — движение | Shift — спринт | Space — прыжок | B — режим сетки | R — поворот голограммы</div>
         <div id="debug-coords">Координаты: —</div>
+        <div id="debug-grid">Сетка: —</div>
     </div>
 
     <script type="importmap">

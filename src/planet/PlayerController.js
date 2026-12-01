@@ -1,5 +1,5 @@
 // src/planet/PlayerController.js
-// Контроллер игрока на сферической планете + орбитальная камера от 3-го лица.
+// Контроллер игрока от первого лица (First-Person) на сферической планете.
 
 import * as THREE from 'three';
 import { Component } from '../../kernel/lumina/index.js';
@@ -13,17 +13,14 @@ export class PlayerController extends Component {
      */
     constructor(gameObject, options = {}) {
         super(gameObject);
-        this.moveSpeed = options.moveSpeed ?? 12.0;
-        this.sprintMultiplier = options.sprintMultiplier ?? 1.8;
+        this.moveSpeed = options.moveSpeed ?? 14.0;
+        this.sprintMultiplier = options.sprintMultiplier ?? 2.0;
         this.jumpSpeed = options.jumpSpeed ?? 13.5;
         this.airControl = options.airControl ?? 0.25;
-        this.mouseSensitivity = options.mouseSensitivity ?? 0.0025;
+        this.mouseSensitivity = options.mouseSensitivity ?? 0.0022;
+        this.eyeOffset = options.eyeOffset ?? 0.75; // Высота глаз над центром капсулы игрока
 
-        this.cameraDistance = options.cameraDistance ?? 16.0;
-        this.minCameraDistance = options.minCameraDistance ?? 5.0;
-        this.maxCameraDistance = options.maxCameraDistance ?? 55.0;
-        this.cameraPitch = 0.45; // радианы над горизонтом
-
+        this.cameraPitch = 0.0;
         this.body = null;
         this.debugEl = null;
 
@@ -31,8 +28,9 @@ export class PlayerController extends Component {
         this._right = new THREE.Vector3(1, 0, 0);
         this._moveDir = new THREE.Vector3();
         this._yawQuat = new THREE.Quaternion();
-        this._camOffset = new THREE.Vector3();
+        this._lookDir = new THREE.Vector3();
         this._camTarget = new THREE.Vector3();
+        this._tanVel = new THREE.Vector3();
     }
 
     start() {
@@ -46,7 +44,7 @@ export class PlayerController extends Component {
         const input = this.engine.inputManager;
         const up = this.body.up;
 
-        // 1. Вращение игрока вокруг его локальной оси Up (рыскание) и наклон камеры (тангаж)
+        // 1. Вращение игрока (рыскание вокруг локального Up) и наклон взгляда (тангаж)
         if (input.isPointerLocked()) {
             const delta = input.getMouseDelta();
             if (delta.x !== 0) {
@@ -54,27 +52,17 @@ export class PlayerController extends Component {
                 this.transform.quaternion.premultiply(this._yawQuat).normalize();
             }
             if (delta.y !== 0) {
+                // В 1-м лице движение мыши вниз -> взгляд вниз (отрицательный pitch)
                 this.cameraPitch = THREE.MathUtils.clamp(
-                    this.cameraPitch + delta.y * this.mouseSensitivity,
-                    -0.35,
-                    1.35
+                    this.cameraPitch - delta.y * this.mouseSensitivity,
+                    -1.45,
+                    1.45
                 );
             }
         }
 
-        // 2. Зум камеры колесом мыши
-        const scroll = input.getScrollDelta();
-        if (scroll !== 0) {
-            this.cameraDistance = THREE.MathUtils.clamp(
-                this.cameraDistance + scroll * 2.2,
-                this.minCameraDistance,
-                this.maxCameraDistance
-            );
-        }
-
-        // 3. Вычисление локальных направлений движения на касательной плоскости
+        // 2. Локальные направления движения на касательной плоскости сферы
         this._forward.set(0, 0, -1).applyQuaternion(this.transform.quaternion);
-        // Проецируем на касательную плоскость для идеальной ортогональности
         this._forward.addScaledVector(up, -this._forward.dot(up)).normalize();
         this._right.crossVectors(this._forward, up).normalize();
 
@@ -98,52 +86,49 @@ export class PlayerController extends Component {
 
             const vRad = this.body.velocity.dot(up);
             if (this.body.isGrounded) {
-                // На земле — чёткий отклик управления
                 this.body.velocity
                     .copy(this._moveDir)
                     .multiplyScalar(speed)
                     .addScaledVector(up, vRad);
             } else {
-                // В воздухе — плавное подруливание без потери инерции прыжка
                 const accel = this.airControl * speed * Math.min(deltaTime, 0.05) * 10;
                 this.body.velocity.addScaledVector(this._moveDir, accel);
-                // Ограничиваем максимальную касательную скорость в воздухе
-                const tanVel = this.body.velocity.clone().addScaledVector(up, -vRad);
-                if (tanVel.length() > speed) {
-                    tanVel.setLength(speed);
-                    this.body.velocity.copy(tanVel).addScaledVector(up, vRad);
+                this._tanVel.copy(this.body.velocity).addScaledVector(up, -vRad);
+                if (this._tanVel.length() > speed) {
+                    this._tanVel.setLength(speed);
+                    this.body.velocity.copy(this._tanVel).addScaledVector(up, vRad);
                 }
             }
         }
 
-        // 4. Прыжок вдоль локальной нормали планеты
+        // 3. Прыжок вдоль локальной нормали планеты
         if (input.isKeyDown('Space') && this.body.isGrounded) {
             this.body.velocity.addScaledVector(up, this.jumpSpeed);
             this.body.isGrounded = false;
         }
 
-        // 5. Обновление камеры (привязанной к локальному Up игрока)
-        this._updateCamera();
+        // 4. Камера от первого лица
+        this._updateFirstPersonCamera();
         this._updateDebugHUD();
     }
 
-    _updateCamera() {
+    _updateFirstPersonCamera() {
         const camera = this.engine.renderer.camera;
         const up = this.body.up;
         const playerPos = this.transform.position;
 
-        const horizDist = Math.cos(this.cameraPitch) * this.cameraDistance;
-        const vertDist = Math.sin(this.cameraPitch) * this.cameraDistance;
+        camera.position.copy(playerPos).addScaledVector(up, this.eyeOffset);
 
-        this._camOffset
+        const cosP = Math.cos(this.cameraPitch);
+        const sinP = Math.sin(this.cameraPitch);
+        this._lookDir
             .copy(this._forward)
-            .multiplyScalar(-horizDist)
-            .addScaledVector(up, vertDist + 1.5);
+            .multiplyScalar(cosP)
+            .addScaledVector(up, sinP)
+            .normalize();
 
-        camera.position.copy(playerPos).add(this._camOffset);
         camera.up.copy(up);
-
-        this._camTarget.copy(playerPos).addScaledVector(up, 1.2);
+        this._camTarget.copy(camera.position).add(this._lookDir);
         camera.lookAt(this._camTarget);
     }
 
@@ -152,6 +137,6 @@ export class PlayerController extends Component {
         const { lat, lon } = directionToLatLon(this.body.up);
         const alt = this.transform.position.length() - this.body.planet.radius;
         this.debugEl.textContent =
-            `Широта: ${lat.toFixed(1)}° | Долгота: ${lon.toFixed(1)}° | Высота над базой: ${alt.toFixed(2)} м | Grounded: ${this.body.isGrounded}`;
+            `Широта: ${lat.toFixed(2)}° | Долгота: ${lon.toFixed(2)}° | Высота: ${alt.toFixed(2)} м | Grounded: ${this.body.isGrounded}`;
     }
 }
