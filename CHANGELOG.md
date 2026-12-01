@@ -5,6 +5,14 @@
 
 ---
 
+## [v0.5.2] — 2026-12-02
+
+### Исправлено
+- `InputManager.unlock()` (`kernel/lumina/core/InputManager.js`): реализован недостающий метод освобождения Pointer Lock (устраняет `TypeError` при открытии инвентаря `E`/`Tab` и консоли `~`).
+- Добавлен пустой `data:,` favicon в `index.html` и `kernel/bench/index.html` для устранения 404-ошибки браузера в консоли.
+
+---
+
 ## [v0.5.1] — 2026-12-02
 
 ### Добавлено

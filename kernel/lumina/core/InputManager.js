@@ -110,6 +110,12 @@ export class InputManager {
              if (this.onPauseToggle) this.onPauseToggle(false);
         }
     }
+
+    unlock() {
+        if (!this.isMobile() && document.pointerLockElement) {
+            document.exitPointerLock();
+        }
+    }
     
     onPauseToggle(isPaused) { /* Override */ }
 
