@@ -5,6 +5,18 @@
 
 ---
 
+## [v0.2.1] — 2026-12-01
+
+### Добавлено (LuminaEngine)
+- `DebugConsole` (`kernel/lumina/core/DebugConsole.js`): встроенная консоль разработчика на уровне ядра движка (открытие/закрытие по `~` / `Backquote`, история команд `↑`/`↓`, команды `help`, `clear`, `wireframe`, `stats`, API для тумблеров и слайдеров).
+- `InputManager`: блокировка игровых клавиш при открытой консоли или фокусе в `<input>`.
+
+### Добавлено (Planetoria)
+- Режим `noclip` в `SphericalBody` и `PlayerController` (свободный 3D-полёт без гравитации и коллизий, подъём на `Space`, спуск на `C`/`Ctrl`).
+- Дебаг-меню и консольные команды `noclip`, `speed <value>`, `jump <value>` в `src/main.js`.
+
+---
+
 ## [v0.2.0] — 2026-12-01
 
 ### Добавлено

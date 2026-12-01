@@ -6,12 +6,14 @@ import * as THREE from 'three';
 import Renderer from './Renderer.js';
 import PhysicsEngine from '../physics/PhysicsEngine.js';
 import { InputManager } from './InputManager.js';
+import { DebugConsole } from './DebugConsole.js';
 
 export class Engine {
     constructor(canvasId) {
         this.renderer = new Renderer(canvasId);
         this.physicsEngine = new PhysicsEngine();
         this.inputManager = new InputManager(this.renderer.renderer.domElement);
+        this.console = new DebugConsole(this);
         
         this.gameObjects = [];
         this.player = null;

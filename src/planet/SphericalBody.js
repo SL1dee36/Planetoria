@@ -18,6 +18,7 @@ export class SphericalBody extends Component {
         this.friction = options.friction ?? 0.22;
         this.groundSnapDistance = options.groundSnapDistance ?? 0.55;
         this.useGravity = options.useGravity ?? true;
+        this.noclip = options.noclip ?? false;
 
         this.velocity = new THREE.Vector3();
         this.isGrounded = false;
@@ -46,6 +47,15 @@ export class SphericalBody extends Component {
             this.up.set(0, 1, 0);
         } else {
             this.up.divideScalar(distBefore);
+        }
+
+        // Режим свободного полёта (noclip): без гравитации и коллизий с поверхностью
+        if (this.noclip) {
+            pos.addScaledVector(this.velocity, dt);
+            this.up.subVectors(pos, planetPos).normalize();
+            this.isGrounded = false;
+            alignQuaternionToUp(this.transform.quaternion, this.up, 1.0);
+            return;
         }
 
         // 2. Радиальная гравитация (усиленная на спуске/в воздухе, без лишнего отскока на земле)

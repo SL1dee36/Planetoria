@@ -73,6 +73,41 @@ export class PlayerController extends Component {
         if (input.isKeyDown('KeyD')) moveR += 1;
         if (input.isKeyDown('KeyA')) moveR -= 1;
 
+        if (this.body.noclip) {
+            // Свободный 3D-полёт по направлению взгляда (Space — вверх, C/Ctrl — вниз)
+            const cosP = Math.cos(this.cameraPitch);
+            const sinP = Math.sin(this.cameraPitch);
+            this._lookDir
+                .copy(this._forward)
+                .multiplyScalar(cosP)
+                .addScaledVector(up, sinP)
+                .normalize();
+
+            let moveU = 0;
+            if (input.isKeyDown('Space')) moveU += 1;
+            if (input.isKeyDown('KeyC') || input.isKeyDown('ControlLeft')) moveU -= 1;
+
+            this._moveDir
+                .set(0, 0, 0)
+                .addScaledVector(this._lookDir, moveF)
+                .addScaledVector(this._right, moveR)
+                .addScaledVector(up, moveU);
+
+            if (this._moveDir.lengthSq() > 0) {
+                this._moveDir.normalize();
+                const flySpeed = input.isKeyDown('ShiftLeft')
+                    ? this.moveSpeed * this.sprintMultiplier * 3.0
+                    : this.moveSpeed * 2.0;
+                this.body.velocity.copy(this._moveDir).multiplyScalar(flySpeed);
+            } else {
+                this.body.velocity.set(0, 0, 0);
+            }
+
+            this._updateFirstPersonCamera();
+            this._updateDebugHUD();
+            return;
+        }
+
         if (moveF !== 0 || moveR !== 0) {
             this._moveDir
                 .set(0, 0, 0)

@@ -77,12 +77,12 @@ const spawnDir = new THREE.Vector3(0, 1, 0);
 const spawnHeight = planet.getSurfaceRadiusAt(spawnDir) + 2.5;
 playerObj.transform.position.copy(spawnDir).multiplyScalar(spawnHeight);
 
-playerObj.addComponent(SphericalBody, {
+const playerBody = playerObj.addComponent(SphericalBody, {
     planet,
     groundOffset: 0.95,
     friction: 0.22
 });
-playerObj.addComponent(PlayerController, {
+const playerController = playerObj.addComponent(PlayerController, {
     moveSpeed: 14.0,
     sprintMultiplier: 2.0,
     jumpSpeed: 13.5,
@@ -115,5 +115,56 @@ cursorObj.addComponent(GridCursor, {
 });
 engine.addGameObject(cursorObj);
 
-// 7. Запуск цикла симуляции и рендера
+// 7. Дебаг-меню и команды консоли (~ / Backquote)
+{
+    const dbg = engine.console;
+
+    const syncNoclipUI = dbg.addToggle('Noclip', false, (enabled) => {
+        playerBody.noclip = enabled;
+        dbg.log(`Noclip: ${enabled ? 'ON' : 'OFF'}`, 'success');
+    });
+
+    const syncSpeedUI = dbg.addSlider('Speed', 2, 120, 1, playerController.moveSpeed, (val) => {
+        playerController.moveSpeed = val;
+    });
+
+    const syncJumpUI = dbg.addSlider('Jump', 2, 80, 1, playerController.jumpSpeed, (val) => {
+        playerController.jumpSpeed = val;
+    });
+
+    dbg.addToggle('Wireframe', false, (enabled) => {
+        engine.setRenderMode(enabled);
+    });
+
+    dbg.registerCommand('noclip', 'Свободный полёт сквозь поверхность: noclip [on|off]', (args) => {
+        const next = args[0] ? (args[0] === 'on' || args[0] === '1' || args[0] === 'true') : !playerBody.noclip;
+        playerBody.noclip = next;
+        syncNoclipUI(next);
+        dbg.log(`Noclip: ${next ? 'ON' : 'OFF'}`, 'success');
+    });
+
+    dbg.registerCommand('speed', 'Скорость передвижения: speed <число>', (args) => {
+        const val = parseFloat(args[0]);
+        if (Number.isNaN(val) || val <= 0) {
+            dbg.log(`Текущая скорость: ${playerController.moveSpeed}`, 'info');
+            return;
+        }
+        playerController.moveSpeed = val;
+        syncSpeedUI(val);
+        dbg.log(`Speed = ${val}`, 'success');
+    });
+
+    dbg.registerCommand('jump', 'Сила прыжка: jump <число>', (args) => {
+        const val = parseFloat(args[0]);
+        if (Number.isNaN(val) || val <= 0) {
+            dbg.log(`Текущая сила прыжка: ${playerController.jumpSpeed}`, 'info');
+            return;
+        }
+        playerController.jumpSpeed = val;
+        syncJumpUI(val);
+        dbg.log(`Jump = ${val}`, 'success');
+    });
+}
+
+// 8. Запуск цикла симуляции и рендера
 engine.start();

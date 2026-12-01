@@ -119,7 +119,12 @@ export class InputManager {
         if (paused && !this.isMobile()) document.exitPointerLock();
     }
 
-    onKeyDown(event) { this.keys[event.code] = true; }
+    onKeyDown(event) {
+        if (this.isUIOpen) return;
+        const tag = document.activeElement?.tagName;
+        if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+        this.keys[event.code] = true;
+    }
 
     onMouseMove(event) {
         if (this.isPaused || this.isUIOpen) return;
