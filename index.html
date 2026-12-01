@@ -52,17 +52,49 @@
         }
         #crosshair::before { top: 6px; left: 0; width: 14px; height: 2px; }
         #crosshair::after  { top: 0; left: 6px; width: 2px; height: 14px; }
+        #hotbar {
+            position: fixed;
+            bottom: 16px;
+            left: 50%;
+            transform: translateX(-50%);
+            display: flex;
+            gap: 8px;
+            pointer-events: none;
+            user-select: none;
+        }
+        .hotbar-slot {
+            padding: 8px 14px;
+            background: rgba(10, 16, 28, 0.78);
+            border: 1px solid rgba(110, 170, 255, 0.28);
+            border-radius: 6px;
+            font-size: 13px;
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+        .hotbar-slot.active {
+            border-color: #38bdf8;
+            background: rgba(14, 116, 144, 0.55);
+            box-shadow: 0 0 12px rgba(56, 189, 248, 0.35);
+        }
+        .hotbar-slot .key {
+            color: #7cc4ff;
+            font-weight: bold;
+        }
     </style>
 </head>
 <body>
     <canvas id="gameCanvas"></canvas>
     <div id="crosshair"></div>
+    <div id="hotbar"></div>
     <div id="hud-overlay">
-        <div><strong>Planetoria</strong> — Шаг 3 (v0.3.0): Ядро симуляции (30 TPS) и ресурсные жилы</div>
-        <div>WASD — движение | Shift — спринт | Space — прыжок | B — сетка | R — поворот | ~ — консоль/дебаг</div>
+        <div><strong>Planetoria</strong> — Шаг 5 (v0.5.0): Модели, коллайдеры, конвейер и UI инвентаря</div>
+        <div>ЛКМ — построить | ПКМ — снести | R — поворот | 1-5 — выбор | E — инспектор | Tab/I — инвентарь | ~ — консоль</div>
         <div id="debug-coords">Координаты: —</div>
         <div id="debug-grid">Сетка: —</div>
         <div id="debug-sim">Симуляция: Tick #0 | 30 TPS</div>
+        <div id="debug-inv">Инвентарь: пусто</div>
+        <div id="debug-building"></div>
     </div>
 
     <script type="importmap">

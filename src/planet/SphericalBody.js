@@ -5,6 +5,7 @@
 import * as THREE from 'three';
 import { Component } from '../../kernel/lumina/index.js';
 import { alignQuaternionToUp } from '../math/SphereMath.js';
+import { BuildingRegistry } from '../data/BuildingRegistry.js';
 
 export class SphericalBody extends Component {
     /**
@@ -14,6 +15,8 @@ export class SphericalBody extends Component {
     constructor(gameObject, options = {}) {
         super(gameObject);
         this.planet = options.planet ?? null;
+        this.buildingManager = options.buildingManager ?? null;
+        this.playerRadius = options.playerRadius ?? 0.5;
         this.groundOffset = options.groundOffset ?? 1.0;
         this.friction = options.friction ?? 0.22;
         this.groundSnapDistance = options.groundSnapDistance ?? 0.55;
@@ -26,6 +29,8 @@ export class SphericalBody extends Component {
 
         this._radialVel = new THREE.Vector3();
         this._tangentVel = new THREE.Vector3();
+        this._tmpDelta = new THREE.Vector3();
+        this._tmpPush = new THREE.Vector3();
     }
 
     setPlanet(planet) {
@@ -112,7 +117,61 @@ export class SphericalBody extends Component {
             this.isGrounded = false;
         }
 
-        // 6. Выравнивание локальной оси +Y объекта по нормали сферы (без gimbal lock)
+        // 6. Коллизии с постройками на поверхности (цилиндрические коллайдеры + опора сверху)
+        if (this.buildingManager) {
+            this._resolveBuildingCollisions(pos);
+        }
+
+        // 7. Выравнивание локальной оси +Y объекта по нормали сферы (без gimbal lock)
         alignQuaternionToUp(this.transform.quaternion, this.up, 1.0);
+    }
+
+    _resolveBuildingCollisions(pos) {
+        const grid = this.buildingManager.grid;
+        const centerCell = grid.worldPosToCell(pos);
+
+        // Проверяем только 3x3 окрестность ячеек вокруг игрока (O(1))
+        for (let dv = -1; dv <= 1; dv++) {
+            for (let du = -1; du <= 1; du++) {
+                const cell = grid.getNeighbor(centerCell.faceId, centerCell.u, centerCell.v, du, dv);
+                const building = this.buildingManager.getBuildingAt(cell.cellId);
+                if (!building) continue;
+
+                const def = BuildingRegistry.get(building.typeId);
+                if (!def || !def.colliderRadius) continue;
+
+                this._tmpDelta.subVectors(pos, building.worldPos);
+                const relHeight = this._tmpDelta.dot(this.up);
+                const minRelHeight = -this.groundOffset;
+                const topRelHeight = def.colliderHeight + this.groundOffset;
+
+                if (relHeight < minRelHeight || relHeight > topRelHeight) continue;
+
+                // Горизонтальное смещение в касательной плоскости
+                this._tmpPush.copy(this._tmpDelta).addScaledVector(this.up, -relHeight);
+                const horizDistSq = this._tmpPush.lengthSq();
+                const minDist = def.colliderRadius + this.playerRadius;
+
+                if (horizDistSq < minDist * minDist) {
+                    const horizDist = Math.sqrt(horizDistSq);
+                    // Если игрок выше 75% высоты здания и падает — ставим на крышу
+                    if (relHeight >= def.colliderHeight * 0.75 && this.velocity.dot(this.up) <= 0) {
+                        const pushUp = topRelHeight - relHeight;
+                        pos.addScaledVector(this.up, pushUp);
+                        const vRad = this.velocity.dot(this.up);
+                        if (vRad < 0) this.velocity.addScaledVector(this.up, -vRad);
+                        this.isGrounded = true;
+                    } else if (horizDist > 1e-4) {
+                        const overlap = minDist - horizDist;
+                        this._tmpPush.divideScalar(horizDist);
+                        pos.addScaledVector(this._tmpPush, overlap);
+                        const vInto = this.velocity.dot(this._tmpPush);
+                        if (vInto < 0) {
+                            this.velocity.addScaledVector(this._tmpPush, -vInto);
+                        }
+                    }
+                }
+            }
+        }
     }
 }

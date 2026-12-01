@@ -13,6 +13,10 @@ import { SimulationClock } from './sim/SimulationClock.js';
 import { ResourceField } from './planet/ResourceField.js';
 import { ItemRegistry } from './data/ItemRegistry.js';
 import { RecipeRegistry } from './data/RecipeRegistry.js';
+import { BuildingManager } from './factory/BuildingManager.js';
+import { ConveyorSystem } from './factory/ConveyorSystem.js';
+import { PlayerInventory } from './player/PlayerInventory.js';
+import { InventoryUI } from './ui/InventoryUI.js';
 
 // 1. Инициализация ядра движка
 const engine = new Engine('gameCanvas');
@@ -128,12 +132,39 @@ const simClock = simObj.addComponent(SimulationClock, {
 });
 engine.addGameObject(simObj);
 
+const playerInventory = new PlayerInventory();
+const inventoryUI = new InventoryUI(engine, playerInventory);
+
+const buildingMgrObj = new GameObject('BuildingManager');
+const buildingManager = buildingMgrObj.addComponent(BuildingManager, {
+    grid: sphericalGrid,
+    resourceField,
+    simClock,
+    renderDistance: 350
+});
+engine.addGameObject(buildingMgrObj);
+
+// Передаём buildingManager в физику игрока для коллизий с постройками
+playerBody.buildingManager = buildingManager;
+
+const conveyorObj = new GameObject('ConveyorSystem');
+conveyorObj.addComponent(ConveyorSystem, {
+    grid: sphericalGrid,
+    buildingManager,
+    simClock,
+    renderDistance: 220
+});
+engine.addGameObject(conveyorObj);
+
 const cursorObj = new GameObject('GridCursor');
 cursorObj.addComponent(GridCursor, {
     grid: sphericalGrid,
     raycaster: planetRaycaster,
     playerObject: playerObj,
-    resourceField
+    resourceField,
+    buildingManager,
+    inventory: playerInventory,
+    inventoryUI
 });
 engine.addGameObject(cursorObj);
 

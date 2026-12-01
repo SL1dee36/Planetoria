@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Lumina Bench — Редактор моделей и текстур</title>
+    <style>
+        * { box-sizing: border-box; }
+        body, html {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background: #0b1120;
+            color: #e2e8f0;
+            font-family: 'Segoe UI', system-ui, sans-serif;
+            font-size: 13px;
+        }
+        #bench-layout {
+            display: grid;
+            grid-template-columns: 270px 1fr 290px;
+            width: 100%;
+            height: 100%;
+        }
+        .panel {
+            background: #111827;
+            border-right: 1px solid #1e293b;
+            padding: 12px;
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+            overflow-y: auto;
+        }
+        .panel-right {
+            border-right: none;
+            border-left: 1px solid #1e293b;
+        }
+        h3 {
+            margin: 0;
+            font-size: 13px;
+            color: #38bdf8;
+            text-transform: uppercase;
+            letter-spacing: 0.6px;
+            border-bottom: 1px solid #1e293b;
+            padding-bottom: 6px;
+        }
+        .btn-row {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 6px;
+        }
+        button {
+            background: #1e293b;
+            color: #e2e8f0;
+            border: 1px solid #334155;
+            border-radius: 5px;
+            padding: 6px 10px;
+            cursor: pointer;
+            font-size: 12px;
+        }
+        button:hover { background: #334155; border-color: #38bdf8; }
+        button.primary { background: #0284c7; border-color: #38bdf8; }
+        button.danger { background: #7f1d1d; border-color: #ef4444; }
+        #parts-list {
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+            max-height: 160px;
+            overflow-y: auto;
+        }
+        .part-item {
+            padding: 6px 8px;
+            background: #1e293b;
+            border: 1px solid transparent;
+            border-radius: 4px;
+            cursor: pointer;
+            display: flex;
+            justify-content: space-between;
+        }
+        .part-item.active {
+            border-color: #38bdf8;
+            background: #0c4a6e;
+        }
+        .field-grid {
+            display: grid;
+            grid-template-columns: 44px 1fr 1fr 1fr;
+            gap: 4px;
+            align-items: center;
+        }
+        .field-grid input[type="number"] {
+            width: 100%;
+            background: #0f172a;
+            border: 1px solid #334155;
+            color: #f8fafc;
+            border-radius: 4px;
+            padding: 4px;
+            font-size: 12px;
+        }
+        #viewport-wrap {
+            position: relative;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+        }
+        #bench-canvas {
+            width: 100%;
+            height: 100%;
+            display: block;
+        }
+        #tex-canvas {
+            width: 256px;
+            height: 256px;
+            image-rendering: pixelated;
+            border: 1px solid #334155;
+            cursor: crosshair;
+            background: #1e293b;
+            align-self: center;
+        }
+        .prop-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+        }
+    </style>
+</head>
+<body>
+    <div id="bench-layout">
+        <!-- Левая панель: Иерархия и трансформы -->
+        <div class="panel">
+            <h3>3D Модель (Примитивы)</h3>
+            <div class="btn-row">
+                <button data-add="box">+ Куб</button>
+                <button data-add="cylinder">+ Цилиндр</button>
+                <button data-add="cone">+ Конус</button>
+                <button data-add="sphere">+ Сфера</button>
+            </div>
+
+            <div id="parts-list"></div>
+
+            <div id="inspector" style="display:flex;flex-direction:column;gap:8px;">
+                <h3>Трансформ</h3>
+                <div class="field-grid">
+                    <span>Pos</span>
+                    <input id="pos-x" type="number" step="0.1">
+                    <input id="pos-y" type="number" step="0.1">
+                    <input id="pos-z" type="number" step="0.1">
+                </div>
+                <div class="field-grid">
+                    <span>Rot°</span>
+                    <input id="rot-x" type="number" step="5">
+                    <input id="rot-y" type="number" step="5">
+                    <input id="rot-z" type="number" step="5">
+                </div>
+                <div class="field-grid">
+                    <span>Scale</span>
+                    <input id="scl-x" type="number" step="0.1" min="0.05">
+                    <input id="scl-y" type="number" step="0.1" min="0.05">
+                    <input id="scl-z" type="number" step="0.1" min="0.05">
+                </div>
+
+                <h3>Материал</h3>
+                <div class="prop-row">
+                    <span>Цвет:</span>
+                    <input id="mat-color" type="color" value="#38bdf8">
+                </div>
+                <div class="prop-row">
+                    <span>Metalness:</span>
+                    <input id="mat-metal" type="range" min="0" max="1" step="0.05" value="0.3">
+                </div>
+                <div class="prop-row">
+                    <span>Roughness:</span>
+                    <input id="mat-rough" type="range" min="0" max="1" step="0.05" value="0.5">
+                </div>
+                <label class="prop-row" style="cursor:pointer;">
+                    <span>Наложить 2D-текстуру:</span>
+                    <input id="mat-use-tex" type="checkbox" checked>
+                </label>
+                <button id="btn-delete-part" class="danger">Удалить деталь</button>
+            </div>
+        </div>
+
+        <!-- Центр: 3D Вьюпорт -->
+        <div id="viewport-wrap">
+            <canvas id="bench-canvas"></canvas>
+        </div>
+
+        <!-- Правая панель: Редактор текстур и Экспорт/Импорт -->
+        <div class="panel panel-right">
+            <h3>Редактор текстуры (32×32)</h3>
+            <canvas id="tex-canvas" width="32" height="32"></canvas>
+            <div class="prop-row">
+                <span>Кисть:</span>
+                <input id="tex-color" type="color" value="#f59e0b">
+                <button id="btn-tex-fill">Залить</button>
+                <button id="btn-tex-clear">Сброс</button>
+            </div>
+
+            <h3>Экспорт / Импорт</h3>
+            <div class="btn-row">
+                <button id="btn-export-json" class="primary">Скачать модель (.json)</button>
+                <button id="btn-import-json">Загрузить (.json)</button>
+                <button id="btn-export-png">Скачать текстуру (.png)</button>
+                <input id="file-import" type="file" accept=".json" style="display:none;">
+            </div>
+            <div style="font-size:11px;color:#94a3b8;line-height:1.4;">
+                ЛКМ по вьюпорту — орбита | ПКМ — панорама | Колесо — зум.<br>
+                Формат `.lumina-model.json` хранит список примитивов и встроенную текстуру.
+            </div>
+        </div>
+    </div>
+
+    <script type="importmap">
+    {
+        "imports": {
+            "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+            "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+        }
+    }
+    </script>
+    <script type="module" src="./bench.js"></script>
+</body>
+</html>
