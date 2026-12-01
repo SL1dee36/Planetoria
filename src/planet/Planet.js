@@ -5,12 +5,13 @@
 
 import * as THREE from 'three';
 import { Component } from '../../kernel/lumina/index.js';
-import { Noise3D } from '../math/Noise3D.js';
+import { PlanetGenerator } from './PlanetGenerator.js';
 import { buildMarchingCubesChunk } from '../math/MarchingCubes.js';
+import { createTerrainDetailTexture, createTerrainCliffTexture } from '../factory/ProceduralTextures.js';
 
 const LOD_CONFIGS = [
-    { cellsPerAxis: 16, maxDistance: 110 }, // LOD 0: высокая детализация вблизи (шаг 2.0 м)
-    { cellsPerAxis: 8,  maxDistance: 230 }, // LOD 1: средняя детализация (шаг 4.0 м)
+    { cellsPerAxis: 16, maxDistance: 135 }, // LOD 0: высокая детализация вблизи (шаг 2.0 м)
+    { cellsPerAxis: 8,  maxDistance: 250 }, // LOD 1: средняя детализация (шаг 4.0 м)
     { cellsPerAxis: 4,  maxDistance: Infinity } // LOD 2: дальний горизонт (шаг 8.0 м)
 ];
 
@@ -22,16 +23,23 @@ export class Planet extends Component {
     constructor(gameObject, options = {}) {
         super(gameObject);
         this.radius = options.radius ?? 2000;
-        this.noiseScale = options.noiseScale ?? 14.0;
-        this.heightAmplitude = options.heightAmplitude ?? 16.0;
         this.gravity = options.gravity ?? 32.0;
         this.seed = options.seed ?? 4201;
+
+        this.generator = new PlanetGenerator({
+            seed: this.seed,
+            radius: this.radius,
+            seaLevel: options.seaLevel ?? 0.0,
+            maxAmplitude: options.heightAmplitude ?? 190.0,
+            craterCount: options.craterCount ?? 64
+        });
+        this.heightAmplitude = this.generator.maxAmplitude;
 
         this.chunkWorldSize = options.chunkWorldSize ?? 32;
         this.viewRadius = options.viewRadius ?? 380;
         this.maxChunksPerFrame = options.maxChunksPerFrame ?? 6;
 
-        this.noise = new Noise3D(this.seed);
+        this.resourceField = options.resourceField ?? null;
         this.chunksGroup = new THREE.Group();
         this.chunks = new Map();
         this.material = null;
@@ -42,16 +50,72 @@ export class Planet extends Component {
         this._camLocalPos = new THREE.Vector3();
         this._camDir = new THREE.Vector3();
         this._chunkDir = new THREE.Vector3();
+        this._tmpTint = new Float32Array(4);
         this._isFirstUpdate = true;
     }
 
     start() {
         this.transform.add(this.chunksGroup);
+
+        const detailTex = createTerrainDetailTexture();
+        const cliffTex = createTerrainCliffTexture();
+
         this.material = new THREE.MeshStandardMaterial({
             vertexColors: true,
-            roughness: 0.88,
-            metalness: 0.06
+            roughness: 0.9,
+            metalness: 0.05
         });
+
+        // Трипланарное текстурирование по мировым координатам + авто-скалы на крутых склонах
+        this.material.onBeforeCompile = (shader) => {
+            shader.uniforms.uDetailMap = { value: detailTex };
+            shader.uniforms.uCliffMap = { value: cliffTex };
+
+            shader.vertexShader = shader.vertexShader
+                .replace(
+                    '#include <common>',
+                    `#include <common>
+                    varying vec3 vTriWorldPos;
+                    varying vec3 vTriWorldNormal;`
+                )
+                .replace(
+                    '#include <begin_vertex>',
+                    `#include <begin_vertex>
+                    vec4 triWp = modelMatrix * vec4(transformed, 1.0);
+                    vTriWorldPos = triWp.xyz;
+                    vTriWorldNormal = normalize(mat3(modelMatrix) * objectNormal);`
+                );
+
+            shader.fragmentShader = shader.fragmentShader
+                .replace(
+                    '#include <common>',
+                    `#include <common>
+                    uniform sampler2D uDetailMap;
+                    uniform sampler2D uCliffMap;
+                    varying vec3 vTriWorldPos;
+                    varying vec3 vTriWorldNormal;
+
+                    vec3 sampleTriplanar(sampler2D tex, vec3 p, vec3 blend, float scale) {
+                        vec3 cx = texture2D(tex, p.yz * scale).rgb;
+                        vec3 cy = texture2D(tex, p.xz * scale).rgb;
+                        vec3 cz = texture2D(tex, p.xy * scale).rgb;
+                        return cx * blend.x + cy * blend.y + cz * blend.z;
+                    }`
+                )
+                .replace(
+                    '#include <color_fragment>',
+                    `#include <color_fragment>
+                    vec3 triN = normalize(vTriWorldNormal);
+                    vec3 triBlend = pow(abs(triN), vec3(4.0));
+                    triBlend /= (triBlend.x + triBlend.y + triBlend.z + 1e-5);
+                    vec3 detailSample = sampleTriplanar(uDetailMap, vTriWorldPos, triBlend, 0.09);
+                    vec3 cliffSample = sampleTriplanar(uCliffMap, vTriWorldPos, triBlend, 0.06);
+                    vec3 radialUp = normalize(vTriWorldPos);
+                    float slopeFactor = smoothstep(0.14, 0.34, 1.0 - max(0.0, dot(triN, radialUp)));
+                    vec3 rockCol = vec3(0.40, 0.38, 0.39) * cliffSample;
+                    diffuseColor.rgb = mix(diffuseColor.rgb * detailSample, rockCol, slopeFactor * 0.85);`
+                );
+        };
 
         // Базовая сфера-подложка чуть ниже минимального рельефа, чтобы не было просветов на горизонте
         const coreGeo = new THREE.SphereGeometry(this.radius - this.heightAmplitude - 2.0, 64, 48);
@@ -214,21 +278,23 @@ export class Planet extends Component {
      * Высота рельефа (смещение от базового радиуса) по единичному направлению.
      */
     sampleHeightXYZ(dx, dy, dz) {
-        const nx = dx * this.noiseScale;
-        const ny = dy * this.noiseScale;
-        const nz = dz * this.noiseScale;
+        return this.generator.sampleHeightXYZ(dx, dy, dz);
+    }
 
-        const base = this.noise.fbm(nx, ny, nz, 4, 2.1, 0.5);
-        const shaped = Math.sign(base) * Math.pow(Math.abs(base), 1.2);
-        return shaped * this.heightAmplitude;
+    /**
+     * Возвращает полные данные биома, температуры и разметки воды в точке.
+     * @param {THREE.Vector3} unitDir
+     */
+    sampleBiomeAt(unitDir) {
+        return this.generator.sampleTerrain(unitDir.x, unitDir.y, unitDir.z);
     }
 
     sampleHeight(unitDir) {
-        return this.sampleHeightXYZ(unitDir.x, unitDir.y, unitDir.z);
+        return this.generator.sampleHeightXYZ(unitDir.x, unitDir.y, unitDir.z);
     }
 
     getSurfaceRadiusAt(unitDir) {
-        return this.radius + this.sampleHeightXYZ(unitDir.x, unitDir.y, unitDir.z);
+        return this.radius + this.generator.sampleHeightXYZ(unitDir.x, unitDir.y, unitDir.z);
     }
 
     /**
@@ -264,34 +330,20 @@ export class Planet extends Component {
 
     _sampleColor(x, y, z, out, offset) {
         const r = Math.sqrt(x * x + y * y + z * z);
-        const heightOffset = r - this.radius;
-        const t = THREE.MathUtils.clamp(
-            (heightOffset + this.heightAmplitude) / (this.heightAmplitude * 2),
-            0,
-            1
-        );
+        const invR = r > 1e-4 ? 1.0 / r : 1.0;
+        const dx = x * invR;
+        const dy = y * invR;
+        const dz = z * invR;
 
-        let cr, cg, cb;
-        if (t < 0.35) {
-            const k = t / 0.35;
-            cr = 0.18 + (0.24 - 0.18) * k;
-            cg = 0.25 + (0.42 - 0.25) * k;
-            cb = 0.36 + (0.38 - 0.36) * k;
-        } else if (t < 0.7) {
-            const k = (t - 0.35) / 0.35;
-            cr = 0.24 + (0.55 - 0.24) * k;
-            cg = 0.42 + (0.48 - 0.42) * k;
-            cb = 0.38 + (0.34 - 0.38) * k;
-        } else {
-            const k = (t - 0.7) / 0.3;
-            cr = 0.55 + (0.76 - 0.55) * k;
-            cg = 0.48 + (0.78 - 0.48) * k;
-            cb = 0.34 + (0.82 - 0.34) * k;
+        this.generator.sampleBiomeColor(dx, dy, dz, out, offset);
+
+        // Смешивание цвета земли с минеральным оттенком рудных жил (Marching Cubes vertex blend)
+        if (this.resourceField && this.resourceField.sampleTerrainTint(x, y, z, this._tmpTint)) {
+            const b = this._tmpTint[3];
+            out[offset]     = out[offset]     + (this._tmpTint[0] - out[offset]) * b;
+            out[offset + 1] = out[offset + 1] + (this._tmpTint[1] - out[offset + 1]) * b;
+            out[offset + 2] = out[offset + 2] + (this._tmpTint[2] - out[offset + 2]) * b;
         }
-
-        out[offset]     = cr;
-        out[offset + 1] = cg;
-        out[offset + 2] = cb;
     }
 
     _buildChunkAtLod(chunk, lodIndex) {

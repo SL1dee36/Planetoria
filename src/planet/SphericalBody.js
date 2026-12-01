@@ -25,12 +25,18 @@ export class SphericalBody extends Component {
 
         this.velocity = new THREE.Vector3();
         this.isGrounded = false;
+        this.isInWater = false;
+        this.isSubmerged = false;
         this.up = new THREE.Vector3(0, 1, 0);
 
         this._radialVel = new THREE.Vector3();
         this._tangentVel = new THREE.Vector3();
         this._tmpDelta = new THREE.Vector3();
-        this._tmpPush = new THREE.Vector3();
+        this._tmpLocalPos = new THREE.Vector3();
+        this._tmpInvQuat = new THREE.Quaternion();
+        this._tmpPushWorld = new THREE.Vector3();
+        this._tmpBeltDir = new THREE.Vector3();
+        this._tmpBeltYaw = new THREE.Quaternion();
     }
 
     setPlanet(planet) {
@@ -63,13 +69,27 @@ export class SphericalBody extends Component {
             return;
         }
 
-        // 2. Радиальная гравитация (усиленная на спуске/в воздухе, без лишнего отскока на земле)
-        if (this.useGravity && !wasGrounded) {
+        // Проверка нахождения в воде (ТОЛЬКО в помеченных генератором водоёмах — не в сухих кратерах/разломах!)
+        const seaRadius = this.planet.radius + (this.planet.generator?.seaLevel ?? 0);
+        const biomeHere = this.planet.sampleBiomeAt ? this.planet.sampleBiomeAt(this.up) : null;
+        const hasWaterHere = biomeHere ? biomeHere.isWater : false;
+        this.isInWater = hasWaterHere && distBefore < seaRadius + 0.35;
+        this.isSubmerged = hasWaterHere && distBefore + 0.65 < seaRadius;
+
+        // 2. Радиальная гравитация (в воде действует плавучесть и гидродинамическое сопротивление)
+        if (this.isInWater) {
+            const waterDrag = Math.pow(0.88, dt * 60);
+            this.velocity.multiplyScalar(waterDrag);
+            // Мягкая плавучесть у поверхности, лёгкое замедленное погружение на глубине
+            const depth = seaRadius - distBefore;
+            const buoyancyAccel = depth > 0.2 ? 1.5 : -4.0;
+            this.velocity.addScaledVector(this.up, buoyancyAccel * dt);
+        } else if (this.useGravity && !wasGrounded) {
             this.velocity.addScaledVector(this.up, -this.planet.gravity * dt);
         }
 
-        // 3. Поверхностное трение только по касательной к сфере
-        if (wasGrounded && this.friction > 0) {
+        // 3. Поверхностное трение только по касательной к сфере (на суше)
+        if (!this.isInWater && wasGrounded && this.friction > 0) {
             const vRadScalar = this.velocity.dot(this.up);
             this._radialVel.copy(this.up).multiplyScalar(vRadScalar);
             this._tangentVel.subVectors(this.velocity, this._radialVel);
@@ -117,20 +137,21 @@ export class SphericalBody extends Component {
             this.isGrounded = false;
         }
 
-        // 6. Коллизии с постройками на поверхности (цилиндрические коллайдеры + опора сверху)
+        // 6. OBB-коллизии со всеми постройками + конвейерное движение и поворот камеры на поворотах
         if (this.buildingManager) {
-            this._resolveBuildingCollisions(pos);
+            this._resolveBuildingCollisions(pos, dt);
         }
 
         // 7. Выравнивание локальной оси +Y объекта по нормали сферы (без gimbal lock)
         alignQuaternionToUp(this.transform.quaternion, this.up, 1.0);
     }
 
-    _resolveBuildingCollisions(pos) {
+    _resolveBuildingCollisions(pos, dt) {
         const grid = this.buildingManager.grid;
         const centerCell = grid.worldPosToCell(pos);
+        const beltCarrySpeed = 3.2; // м/с перемещение игрока на конвейере
 
-        // Проверяем только 3x3 окрестность ячеек вокруг игрока (O(1))
+        // Проверяем 3x3 окрестность ячеек вокруг игрока (O(1))
         for (let dv = -1; dv <= 1; dv++) {
             for (let du = -1; du <= 1; du++) {
                 const cell = grid.getNeighbor(centerCell.faceId, centerCell.u, centerCell.v, du, dv);
@@ -138,40 +159,104 @@ export class SphericalBody extends Component {
                 if (!building) continue;
 
                 const def = BuildingRegistry.get(building.typeId);
-                if (!def || !def.colliderRadius) continue;
+                if (!def || !def.size) continue;
 
-                this._tmpDelta.subVectors(pos, building.worldPos);
-                const relHeight = this._tmpDelta.dot(this.up);
-                const minRelHeight = -this.groundOffset;
-                const topRelHeight = def.colliderHeight + this.groundOffset;
+                const isBelt = building.typeId === 'conveyor';
+                const [sx, sy, sz] = def.size;
+                const halfX = (isBelt && building.conveyorShape !== 'conveyor' ? 1.55 : sx * 0.5) + this.playerRadius;
+                const halfZ = (isBelt ? (sz * (building.slopeScaleZ ?? 1.0)) * 0.5 : sz * 0.5) + this.playerRadius;
 
-                if (relHeight < minRelHeight || relHeight > topRelHeight) continue;
+                // Переводим позицию игрока в локальное пространство здания (OBB)
+                this._tmpInvQuat.copy(building.quaternion).invert();
+                this._tmpLocalPos.subVectors(pos, building.worldPos).applyQuaternion(this._tmpInvQuat);
 
-                // Горизонтальное смещение в касательной плоскости
-                this._tmpPush.copy(this._tmpDelta).addScaledVector(this.up, -relHeight);
-                const horizDistSq = this._tmpPush.lengthSq();
-                const minDist = def.colliderRadius + this.playerRadius;
+                const feetY = this._tmpLocalPos.y - this.groundOffset;
+                const headY = this._tmpLocalPos.y + this.groundOffset;
 
-                if (horizDistSq < minDist * minDist) {
-                    const horizDist = Math.sqrt(horizDistSq);
-                    // Если игрок выше 75% высоты здания и падает — ставим на крышу
-                    if (relHeight >= def.colliderHeight * 0.75 && this.velocity.dot(this.up) <= 0) {
-                        const pushUp = topRelHeight - relHeight;
-                        pos.addScaledVector(this.up, pushUp);
-                        const vRad = this.velocity.dot(this.up);
-                        if (vRad < 0) this.velocity.addScaledVector(this.up, -vRad);
-                        this.isGrounded = true;
-                    } else if (horizDist > 1e-4) {
-                        const overlap = minDist - horizDist;
-                        this._tmpPush.divideScalar(horizDist);
-                        pos.addScaledVector(this._tmpPush, overlap);
-                        const vInto = this.velocity.dot(this._tmpPush);
-                        if (vInto < 0) {
-                            this.velocity.addScaledVector(this._tmpPush, -vInto);
-                        }
+                if (
+                    Math.abs(this._tmpLocalPos.x) >= halfX ||
+                    Math.abs(this._tmpLocalPos.z) >= halfZ ||
+                    feetY >= sy + 0.08 ||
+                    headY <= 0
+                ) {
+                    continue;
+                }
+
+                // Определяем: встал ли игрок сверху на крышу/ленту или упёрся в стену
+                const stepAllowance = isBelt ? 0.8 : 0.45;
+                const vRad = this.velocity.dot(this.up);
+                const landingOnTop = (feetY >= sy - stepAllowance) && vRad <= 1.2;
+
+                if (landingOnTop) {
+                    // Ставим игрока ровно на верхнюю поверхность сооружения
+                    this._tmpLocalPos.y = sy + this.groundOffset;
+                    pos.copy(this._tmpLocalPos).applyQuaternion(building.quaternion).add(building.worldPos);
+
+                    if (vRad < 0) {
+                        this.velocity.addScaledVector(this.up, -vRad);
+                    }
+                    this.isGrounded = true;
+
+                    // Если стоим на конвейере — двигаем игрока по ленте (и поворачиваем камеру на дуге!)
+                    if (isBelt && dt > 0) {
+                        this._applyConveyorMotion(pos, building, this._tmpLocalPos, beltCarrySpeed, dt);
+                    }
+                } else if (!isBelt) {
+                    // Выталкивание по минимальной оси проникновения (X или Z) в локальном пространстве здания
+                    const penX = halfX - Math.abs(this._tmpLocalPos.x);
+                    const penZ = halfZ - Math.abs(this._tmpLocalPos.z);
+
+                    if (penX < penZ) {
+                        const signX = this._tmpLocalPos.x >= 0 ? 1 : -1;
+                        this._tmpPushWorld.set(signX, 0, 0).applyQuaternion(building.quaternion);
+                        pos.addScaledVector(this._tmpPushWorld, penX);
+                    } else {
+                        const signZ = this._tmpLocalPos.z >= 0 ? 1 : -1;
+                        this._tmpPushWorld.set(0, 0, signZ).applyQuaternion(building.quaternion);
+                        pos.addScaledVector(this._tmpPushWorld, penZ);
+                    }
+
+                    const vInto = this.velocity.dot(this._tmpPushWorld);
+                    if (vInto < 0) {
+                        this.velocity.addScaledVector(this._tmpPushWorld, -vInto);
                     }
                 }
             }
+        }
+    }
+
+    /**
+     * Перемещает игрока по прямой или поворотной ленте конвейера,
+     * плавно доворачивая рыскание игрока/камеры на 90°-поворотах.
+     */
+    _applyConveyorMotion(pos, belt, localPos, speed, dt) {
+        const shape = belt.conveyorShape ?? 'conveyor';
+
+        if (shape === 'conveyor_left' || shape === 'conveyor_right') {
+            const dirSign = shape === 'conveyor_left' ? 1 : -1;
+            const pivotX = -1.58 * dirSign;
+            const pivotZ = -1.58;
+
+            const rx = localPos.x - pivotX;
+            const rz = localPos.z - pivotZ;
+            const r = Math.max(0.6, Math.sqrt(rx * rx + rz * rz));
+
+            // Касательная к дуге в локальной плоскости XZ:
+            // Для left (dirSign = +1): вход (-1.58, 0) -> rx=0, rz=+1.58 -> касательная (+1, 0) = (+rz/r, -rx/r)
+            // Для right (dirSign = -1): вход (+1.58, 0) -> rx=0, rz=+1.58 -> касательная (-1, 0) = (-rz/r, +rx/r)
+            const tx = (dirSign * rz) / r;
+            const tz = (-dirSign * rx) / r;
+
+            this._tmpBeltDir.set(tx, 0, tz).applyQuaternion(belt.quaternion).normalize();
+            pos.addScaledVector(this._tmpBeltDir, speed * dt);
+
+            // Угловая скорость поворота игрока/камеры вдоль дуги конвейера
+            const angularVel = (speed / r) * dt * dirSign;
+            this._tmpBeltYaw.setFromAxisAngle(this.up, angularVel);
+            this.transform.quaternion.premultiply(this._tmpBeltYaw).normalize();
+        } else {
+            this._tmpBeltDir.set(0, 0, -1).applyQuaternion(belt.quaternion).normalize();
+            pos.addScaledVector(this._tmpBeltDir, speed * dt);
         }
     }
 }

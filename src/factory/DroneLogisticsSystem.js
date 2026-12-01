@@ -147,8 +147,8 @@ export class DroneLogisticsSystem extends Component {
         const angle = Math.acos(dot);
         const arcLength = Math.max(4.0, angle * this.planet.radius);
 
-        const startPadR = fromStation.worldPos.distanceTo(planetPos) + 4.1;
-        const endPadR = toStation.worldPos.distanceTo(planetPos) + 4.1;
+        const startPadR = fromStation.worldPos.distanceTo(planetPos) + 9.35;
+        const endPadR = toStation.worldPos.distanceTo(planetPos) + 9.35;
 
         fromStation.activeDrones++;
 

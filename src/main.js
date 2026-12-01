@@ -4,6 +4,7 @@
 import * as THREE from 'three';
 import { Engine, GameObject, Component } from '../kernel/lumina/index.js';
 import { Planet } from './planet/Planet.js';
+import { PlanetWater } from './planet/PlanetWater.js';
 import { SphericalBody } from './planet/SphericalBody.js';
 import { PlayerController } from './planet/PlayerController.js';
 import { SphericalGrid } from './grid/SphericalGrid.js';
@@ -18,6 +19,7 @@ import { ConveyorSystem } from './factory/ConveyorSystem.js';
 import { InserterSystem } from './factory/InserterSystem.js';
 import { PowerGrid } from './factory/PowerGrid.js';
 import { DroneLogisticsSystem } from './factory/DroneLogisticsSystem.js';
+import { DrillParticleSystem } from './fx/DrillParticleSystem.js';
 import { PlayerInventory } from './player/PlayerInventory.js';
 import { InventoryUI } from './ui/InventoryUI.js';
 
@@ -67,24 +69,33 @@ engine.renderer.scene.add(sunLight.target);
     engine.renderer.scene.add(new THREE.Points(starGeo, starMat));
 }
 
-// 4. Создание крупной сферической планеты (R = 2000 м)
+// 4. Создание крупной сферической планеты (R = 2000 м) с климатом, горами, кратерами и океанами
 const planetObj = new GameObject('Exoplanet_Alpha');
 const planet = planetObj.addComponent(Planet, {
     radius: 2000,
     chunkWorldSize: 32,
     viewRadius: 380,
     maxChunksPerFrame: 6,
-    noiseScale: 14.0,
-    heightAmplitude: 16.0,
+    heightAmplitude: 190.0,
+    seaLevel: 0.0,
+    craterCount: 64,
     gravity: 32.0,
     seed: 4201
 });
 engine.addGameObject(planetObj);
 
-// 5. Создание игрока (вид от первого лица) на северном полюсе планеты
+// Сферический океан/моря/озёра с GLSL-шейдером воды и подводным пост-эффектом
+const waterObj = new GameObject('PlanetWater');
+const planetWater = waterObj.addComponent(PlanetWater, {
+    planet,
+    sunDir
+});
+engine.addGameObject(waterObj);
+
+// 5. Создание игрока (вид от первого лица) на суше в умеренном поясе (~32° широты)
 const playerObj = new GameObject('Player');
 
-const spawnDir = new THREE.Vector3(0, 1, 0);
+const spawnDir = planet.generator.findLandDirectionAtLatitude(32);
 const spawnHeight = planet.getSurfaceRadiusAt(spawnDir) + 2.5;
 playerObj.transform.position.copy(spawnDir).multiplyScalar(spawnHeight);
 
@@ -122,11 +133,14 @@ const resourceFieldObj = new GameObject('ResourceField');
 const resourceField = resourceFieldObj.addComponent(ResourceField, {
     planet,
     grid: sphericalGrid,
+    spawnDir,
     seed: 7731,
-    patchCount: 260,
+    patchCount: 240,
     renderDistance: 320
 });
 engine.addGameObject(resourceFieldObj);
+// Привязываем жилы к планете для плавного смешивания их оттенков в рельефе Marching Cubes
+planet.resourceField = resourceField;
 
 const simObj = new GameObject('SimulationClock');
 const simClock = simObj.addComponent(SimulationClock, {
@@ -188,6 +202,14 @@ droneObj.addComponent(DroneLogisticsSystem, {
 });
 engine.addGameObject(droneObj);
 
+const drillFxObj = new GameObject('DrillParticleSystem');
+drillFxObj.addComponent(DrillParticleSystem, {
+    buildingManager,
+    resourceField,
+    simClock
+});
+engine.addGameObject(drillFxObj);
+
 const cursorObj = new GameObject('GridCursor');
 cursorObj.addComponent(GridCursor, {
     grid: sphericalGrid,
@@ -219,6 +241,31 @@ engine.addGameObject(cursorObj);
 
     dbg.addToggle('Wireframe', false, (enabled) => {
         engine.setRenderMode(enabled);
+    });
+
+    // Слайдеры живой настройки шейдера воды
+    const waterSliders = [
+        { key: 'uWaveHeight',     label: 'WaveH',     min: 0.0, max: 4.0,  step: 0.05, val: 1.0 },
+        { key: 'uWaveFreq',       label: 'WaveFreq',  min: 0.2, max: 3.0,  step: 0.05, val: 1.0 },
+        { key: 'uWaveSpeed',      label: 'WaveSpd',   min: 0.1, max: 3.0,  step: 0.05, val: 1.0 },
+        { key: 'uSteepness',      label: 'Steep',     min: 0.0, max: 1.8,  step: 0.05, val: 0.85 },
+        { key: 'uShallowDepth',   label: 'ShoreFade', min: 1.0, max: 30.0, step: 0.5,  val: 9.5 },
+        { key: 'uNormalStrength', label: 'Ripple',    min: 0.0, max: 2.0,  step: 0.05, val: 0.2 },
+        { key: 'uFoamAmount',     label: 'Foam',      min: 0.0, max: 2.5,  step: 0.05, val: 1.0 },
+        { key: 'uFresnelPower',   label: 'Fresnel',   min: 1.0, max: 8.0,  step: 0.1,  val: 4.5 },
+        { key: 'uSpecular',       label: 'SunSpec',   min: 0.0, max: 3.0,  step: 0.1,  val: 1.0 },
+        { key: 'uClarity',        label: 'Clarity',   min: 0.05, max: 0.6, step: 0.01, val: 0.22 }
+    ];
+    for (const s of waterSliders) {
+        dbg.addSlider(s.label, s.min, s.max, s.step, s.val, (v) => planetWater.setParam(s.key, v));
+    }
+
+    dbg.registerCommand('water_export', 'Вывести и скопировать текущие параметры шейдера воды (JSON)', () => {
+        const json = JSON.stringify(planetWater.getParamsSnapshot());
+        dbg.log(`WATER PARAMS: ${json}`, 'success');
+        if (navigator.clipboard) {
+            navigator.clipboard.writeText(json).catch(() => {});
+        }
     });
 
     dbg.registerCommand('noclip', 'Свободный полёт сквозь поверхность: noclip [on|off]', (args) => {
@@ -270,6 +317,27 @@ engine.addGameObject(cursorObj);
                 'info'
             );
         }
+    });
+
+    dbg.registerCommand('tp_lat', 'Телепорт на заданную широту (-90..90): tp_lat <градусы> [долгота]', (args) => {
+        const lat = parseFloat(args[0]);
+        const lon = args[1] !== undefined ? parseFloat(args[1]) : 0;
+        if (Number.isNaN(lat)) {
+            dbg.log('Пример: tp_lat 90 (полюс), tp_lat 0 (экватор), tp_lat -85 (юж. полюс)', 'info');
+            return;
+        }
+        const latRad = THREE.MathUtils.degToRad(THREE.MathUtils.clamp(lat, -89.5, 89.5));
+        const lonRad = THREE.MathUtils.degToRad(lon);
+        const dir = new THREE.Vector3(
+            Math.cos(latRad) * Math.cos(lonRad),
+            Math.sin(latRad),
+            Math.cos(latRad) * Math.sin(lonRad)
+        ).normalize();
+        const r = planet.getSurfaceRadiusAt(dir) + 6.0;
+        playerObj.transform.position.copy(dir).multiplyScalar(r);
+        playerBody.velocity.set(0, 0, 0);
+        const info = planet.sampleBiomeAt(dir);
+        dbg.log(`Телепорт: ${lat}° / ${lon}° | Биом: ${info.biomeId} (${info.temperatureCelsius}°C)${info.isWater ? ` [ВОДА: ${info.waterType}]` : ''}`, 'success');
     });
 }
 

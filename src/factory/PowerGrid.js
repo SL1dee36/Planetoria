@@ -179,8 +179,8 @@ export class PowerGrid extends Component {
                         if (curr.id < other.id) {
                             this._tmpUpA.set(0, 1, 0).applyQuaternion(curr.quaternion);
                             this._tmpUpB.set(0, 1, 0).applyQuaternion(other.quaternion);
-                            this._tmpPosA.copy(curr.worldPos).addScaledVector(this._tmpUpA, 4.7);
-                            this._tmpPosB.copy(other.worldPos).addScaledVector(this._tmpUpB, 4.7);
+                            this._tmpPosA.copy(curr.worldPos).addScaledVector(this._tmpUpA, 8.1);
+                            this._tmpPosB.copy(other.worldPos).addScaledVector(this._tmpUpB, 8.1);
                             wirePositions.push(
                                 this._tmpPosA.x, this._tmpPosA.y, this._tmpPosA.z,
                                 this._tmpPosB.x, this._tmpPosB.y, this._tmpPosB.z

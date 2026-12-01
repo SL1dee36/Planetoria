@@ -182,26 +182,14 @@ export class ConveyorSystem extends Component {
                 let rightOffset = 0;
 
                 if (shape === 'conveyor_left') {
-                    // Первая половина: с -X к центру; вторая: от центра к -Z
-                    if (item.progress < 0.5) {
-                        const t = item.progress * 2.0;
-                        rightOffset = -1.4 * (1.0 - t);
-                        fwdOffset = 0;
-                    } else {
-                        const t = (item.progress - 0.5) * 2.0;
-                        rightOffset = 0;
-                        fwdOffset = t * 1.4;
-                    }
+                    // Движение по плавной 90°-дуге (пивот -1.58, -1.58, радиус 1.58)
+                    const a = item.progress * Math.PI * 0.5;
+                    rightOffset = -1.58 + 1.58 * Math.sin(a);
+                    fwdOffset = 1.58 - 1.58 * Math.cos(a);
                 } else if (shape === 'conveyor_right') {
-                    if (item.progress < 0.5) {
-                        const t = item.progress * 2.0;
-                        rightOffset = 1.4 * (1.0 - t);
-                        fwdOffset = 0;
-                    } else {
-                        const t = (item.progress - 0.5) * 2.0;
-                        rightOffset = 0;
-                        fwdOffset = t * 1.4;
-                    }
+                    const a = item.progress * Math.PI * 0.5;
+                    rightOffset = 1.58 - 1.58 * Math.sin(a);
+                    fwdOffset = 1.58 - 1.58 * Math.cos(a);
                 } else {
                     fwdOffset = (item.progress - 0.5) * 2.8;
                 }
@@ -210,7 +198,7 @@ export class ConveyorSystem extends Component {
                     .copy(belt.worldPos)
                     .addScaledVector(this._tmpForward, fwdOffset)
                     .addScaledVector(this._tmpRight, rightOffset)
-                    .addScaledVector(this._tmpUp, 0.56);
+                    .addScaledVector(this._tmpUp, 0.90);
 
                 this._tmpMatrix.compose(this._tmpPos, belt.quaternion, this._tmpScale);
                 this._itemMesh.setMatrixAt(count, this._tmpMatrix);

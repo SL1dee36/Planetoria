@@ -108,6 +108,45 @@ export class PlayerController extends Component {
             return;
         }
 
+        if (this.body.isInWater) {
+            // Плавание и ныряние в воде: WASD по направлению взгляда, Space — всплытие, C/Ctrl — ныряние
+            const cosP = Math.cos(this.cameraPitch);
+            const sinP = Math.sin(this.cameraPitch);
+            this._lookDir
+                .copy(this._forward)
+                .multiplyScalar(cosP)
+                .addScaledVector(up, sinP)
+                .normalize();
+
+            let swimUp = 0;
+            if (input.isKeyDown('Space')) swimUp += 1;
+            if (input.isKeyDown('KeyC') || input.isKeyDown('ControlLeft')) swimUp -= 1;
+
+            this._moveDir
+                .set(0, 0, 0)
+                .addScaledVector(this._lookDir, moveF)
+                .addScaledVector(this._right, moveR)
+                .addScaledVector(up, swimUp);
+
+            if (this._moveDir.lengthSq() > 0) {
+                this._moveDir.normalize();
+                const swimSpeed = input.isKeyDown('ShiftLeft')
+                    ? this.moveSpeed * 1.15
+                    : this.moveSpeed * 0.72;
+                const accel = Math.min(1.0, Math.min(deltaTime, 0.05) * 7.5);
+                this.body.velocity.lerp(this._moveDir.multiplyScalar(swimSpeed), accel);
+            }
+
+            // Лёгкий выпрыг из воды у самой поверхности при нажатии Space
+            if (input.isKeyDown('Space') && !this.body.isSubmerged) {
+                this.body.velocity.addScaledVector(up, 18.0 * Math.min(deltaTime, 0.05));
+            }
+
+            this._updateFirstPersonCamera();
+            this._updateDebugHUD();
+            return;
+        }
+
         if (moveF !== 0 || moveR !== 0) {
             this._moveDir
                 .set(0, 0, 0)
@@ -171,7 +210,11 @@ export class PlayerController extends Component {
         if (!this.debugEl) return;
         const { lat, lon } = directionToLatLon(this.body.up);
         const alt = this.transform.position.length() - this.body.planet.radius;
+        const biome = this.body.planet.sampleBiomeAt ? this.body.planet.sampleBiomeAt(this.body.up) : null;
+        const biomeStr = biome
+            ? ` | Биом: ${biome.biomeId} (${biome.temperatureCelsius}°C)${biome.isWater ? ` [ВОДА: ${biome.waterType}]` : ''}`
+            : '';
         this.debugEl.textContent =
-            `Широта: ${lat.toFixed(2)}° | Долгота: ${lon.toFixed(2)}° | Высота: ${alt.toFixed(2)} м | Grounded: ${this.body.isGrounded}`;
+            `Широта: ${lat.toFixed(1)}° | Долгота: ${lon.toFixed(1)}° | Высота: ${alt.toFixed(1)} м${biomeStr}`;
     }
 }
