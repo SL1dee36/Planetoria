@@ -124,6 +124,20 @@ export const BUILDINGS = {
         powerDemand: 400,
         outputCapacity: 400,
         maxDrones: 4
+    },
+    interplanetary_tower: {
+        id: 'interplanetary_tower',
+        name: 'Космопорт',
+        hotkey: 'Digit0',
+        slotIndex: 10,
+        requiresDeposit: false,
+        color: 0x06b6d4,
+        size: [3.2, 13.5, 3.2],
+        colliderRadius: 1.8,
+        colliderHeight: 13.5,
+        powerDemand: 600,
+        outputCapacity: 800,
+        maxRockets: 2
     }
 };
 
@@ -136,7 +150,8 @@ export const HOTBAR_BUILDINGS = [
     'inserter',
     'solar_panel',
     'power_pole',
-    'logistics_station'
+    'logistics_station',
+    'interplanetary_tower'
 ];
 
 export class BuildingRegistry {

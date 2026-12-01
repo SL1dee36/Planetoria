@@ -290,19 +290,23 @@ export class InventoryUI {
             return;
         }
 
-        // Логистическая станция дронов (режим Supply/Demand + фильтр + буфер)
-        if (b.typeId === 'logistics_station') {
+        // Логистическая станция дронов / Межпланетный космопорт (режим Supply/Demand + фильтр + буфер)
+        if (b.typeId === 'logistics_station' || b.typeId === 'interplanetary_tower') {
+            const isRocket = b.typeId === 'interplanetary_tower';
+            const accent = isRocket ? '#06b6d4' : '#8b5cf6';
+            const accentBg = isRocket ? 'rgba(6,182,212,0.28)' : 'rgba(139,92,246,0.28)';
+
             const modeRow = document.createElement('div');
             modeRow.style.cssText = 'display:flex;gap:6px;';
             for (const m of [
-                { id: 'supply', label: 'Отдача (Supply)' },
-                { id: 'demand', label: 'Запрос (Demand)' },
+                { id: 'supply', label: isRocket ? 'Отправка ракет (Supply)' : 'Отдача (Supply)' },
+                { id: 'demand', label: isRocket ? 'Приём ракет (Demand)' : 'Запрос (Demand)' },
                 { id: 'storage', label: 'Буфер' }
             ]) {
                 const btn = document.createElement('button');
                 btn.textContent = m.label;
                 const active = b.logisticsMode === m.id;
-                btn.style.cssText = `padding:5px 8px;border-radius:4px;font-size:11px;cursor:pointer;border:1px solid ${active ? '#8b5cf6' : '#334155'};background:${active ? 'rgba(139,92,246,0.28)' : '#1e293b'};color:#e2e8f0;`;
+                btn.style.cssText = `padding:5px 8px;border-radius:4px;font-size:11px;cursor:pointer;border:1px solid ${active ? accent : '#334155'};background:${active ? accentBg : '#1e293b'};color:#e2e8f0;`;
                 btn.addEventListener('click', () => {
                     b.logisticsMode = m.id;
                     this.render();
@@ -312,7 +316,9 @@ export class InventoryUI {
             this._buildingPanel.appendChild(modeRow);
 
             const filtLabel = document.createElement('div');
-            filtLabel.textContent = `Ресурс станции (${b.activeDrones} дронов в полёте):`;
+            filtLabel.textContent = isRocket
+                ? `Межпланетный ресурс (${b.activeDrones} ракет в полёте, старт от 10 шт.):`
+                : `Ресурс станции (${b.activeDrones} дронов в полёте):`;
             filtLabel.style.cssText = 'font-size:11px;color:#94a3b8;';
             this._buildingPanel.appendChild(filtLabel);
 
@@ -322,7 +328,7 @@ export class InventoryUI {
                 const btn = document.createElement('button');
                 btn.textContent = opt.name;
                 const active = b.logisticsFilterItemId === opt.id;
-                btn.style.cssText = `padding:4px 7px;border-radius:4px;font-size:11px;cursor:pointer;border:1px solid ${active ? '#8b5cf6' : '#334155'};background:${active ? 'rgba(139,92,246,0.25)' : '#1e293b'};color:#e2e8f0;`;
+                btn.style.cssText = `padding:4px 7px;border-radius:4px;font-size:11px;cursor:pointer;border:1px solid ${active ? accent : '#334155'};background:${active ? accentBg : '#1e293b'};color:#e2e8f0;`;
                 btn.addEventListener('click', () => {
                     b.logisticsFilterItemId = opt.id;
                     this.render();

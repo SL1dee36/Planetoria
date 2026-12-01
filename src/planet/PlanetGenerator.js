@@ -15,6 +15,9 @@ export class PlanetGenerator {
         this.radius = options.radius ?? 2000;
         this.seaLevel = options.seaLevel ?? 0.0; // Базовый уровень мирового океана
         this.maxAmplitude = options.maxAmplitude ?? 190.0; // Глубокие океаны (-140..-155 м) и высокие горы (+115 м)
+        this.preset = options.preset ?? 'temperate'; // 'temperate' | 'volcanic' | 'cryo'
+        this.hasWater = options.hasWater ?? (this.preset !== 'volcanic');
+        this.tempOffsetC = options.tempOffsetC ?? (this.preset === 'volcanic' ? 42.0 : (this.preset === 'cryo' ? -45.0 : 0.0));
 
         // Независимые слои 3D-шума с разными сидами
         this.continentNoise = new Noise3D(this.seed);
@@ -173,7 +176,7 @@ export class PlanetGenerator {
         // плюс климатическая вариация ±8°C и высотный градиент (-0.22°C на каждый метр высоты в горах)
         const absLat = Math.abs(dy); // sin(|широты|)
         const cosLat = Math.sqrt(Math.max(0, 1.0 - absLat * absLat));
-        const baseTempC = -34.0 + Math.pow(cosLat, 0.85) * 66.0;
+        const baseTempC = -34.0 + Math.pow(cosLat, 0.85) * 66.0 + this.tempOffsetC;
         const regionalTempC = this.tempNoise.fbm(dx * 2.8, dy * 2.8, dz * 2.8, 3, 2.0, 0.5) * 10.0;
         const altCoolingC = Math.max(0, height) * 0.24;
         const temperatureCelsius = Math.round(baseTempC + regionalTempC - altCoolingC);
@@ -186,32 +189,43 @@ export class PlanetGenerator {
             1
         );
 
-        // 10. Разметка водных зон: вода появляется ТОЛЬКО в океанах/морях, озёрах и руслах рек
-        // (сухие глубокие кратеры и каньоны в глубине континентов остаются сухими!)
+        // 10. Разметка водных зон: вода появляется ТОЛЬКО на планетах с гидросферой (океаны, озёра, реки)
         let isWater = false;
         let waterType = null;
         let waterDepth = 0;
         let waterSurfaceLevel = this.seaLevel;
 
-        const isOceanBasin = continent < 0.02;
-        const isRiverBasin = riverMask > 0.32 && continent >= 0.0;
-        const isLakeBasin = lakeMask > 0.32 && continent >= 0.0;
+        if (this.hasWater) {
+            const isOceanBasin = continent < 0.02;
+            const isRiverBasin = riverMask > 0.32 && continent >= 0.0;
+            const isLakeBasin = lakeMask > 0.32 && continent >= 0.0;
 
-        if ((isOceanBasin || isRiverBasin || isLakeBasin) && height < waterSurfaceLevel) {
-            isWater = true;
-            waterDepth = waterSurfaceLevel - height;
-            if (isRiverBasin && !isOceanBasin) {
-                waterType = 'river';
-            } else if (isLakeBasin && !isOceanBasin) {
-                waterType = 'lake';
-            } else {
-                waterType = waterDepth > 18.0 ? 'ocean' : 'sea';
+            if ((isOceanBasin || isRiverBasin || isLakeBasin) && height < waterSurfaceLevel) {
+                isWater = true;
+                waterDepth = waterSurfaceLevel - height;
+                if (isRiverBasin && !isOceanBasin) {
+                    waterType = 'river';
+                } else if (isLakeBasin && !isOceanBasin) {
+                    waterType = 'lake';
+                } else {
+                    waterType = waterDepth > 18.0 ? 'ocean' : 'sea';
+                }
             }
         }
 
         // 11. Определение биома
         let biomeId = 'temperate_plains';
-        if (isWater) {
+        if (this.preset === 'volcanic') {
+            if (riftMask > 0.38 || height < -18.0) biomeId = 'magma_basin';
+            else if (height > 40.0) biomeId = 'obsidian_peaks';
+            else if (craterMask > 0.4) biomeId = 'ash_crater';
+            else biomeId = temperatureCelsius > 45 ? 'scorched_desert' : 'red_canyon';
+        } else if (this.preset === 'cryo') {
+            if (isWater) biomeId = waterType === 'ocean' ? 'cryo_abyss' : 'frozen_sea';
+            else if (height > 36.0) biomeId = 'glacier_peaks';
+            else if (riftMask > 0.42) biomeId = 'ice_chasm';
+            else biomeId = 'cryo_tundra';
+        } else if (isWater) {
             biomeId = waterType === 'river' ? 'river' : (waterType === 'lake' ? 'lake' : (waterType === 'ocean' ? 'deep_ocean' : 'coastal_sea'));
         } else if (riftMask > 0.45 || craterMask > 0.45) {
             biomeId = 'canyon_rock';
@@ -255,6 +269,62 @@ export class PlanetGenerator {
     sampleBiomeColor(dx, dy, dz, out, offset) {
         const d = this.sampleTerrain(dx, dy, dz);
         const lerp = (a, b, t) => a + (b - a) * t;
+        const shade = 0.95 + (this.detailNoise.noise(dx * 36, dy * 36, dz * 36) * 0.05);
+
+        if (this.preset === 'volcanic') {
+            const hotT = this._smoothstep(0.25, 0.85, d.moisture);
+            let r = lerp(0.58, 0.74, hotT);
+            let g = lerp(0.26, 0.38, hotT);
+            let b = lerp(0.16, 0.20, hotT);
+
+            const basalt = Math.max(
+                this._smoothstep(18.0, 42.0, d.height),
+                this._smoothstep(0.25, 0.75, d.craterMask)
+            );
+            r = lerp(r, 0.22, basalt);
+            g = lerp(g, 0.19, basalt);
+            b = lerp(b, 0.20, basalt);
+
+            const magma = Math.max(
+                this._smoothstep(0.35, 0.78, d.riftMask),
+                1.0 - this._smoothstep(-48.0, -14.0, d.height)
+            );
+            r = lerp(r, 0.92, magma * 0.65);
+            g = lerp(g, 0.30, magma * 0.65);
+            b = lerp(b, 0.08, magma * 0.65);
+
+            out[offset]     = THREE.MathUtils.clamp(r * shade, 0, 1);
+            out[offset + 1] = THREE.MathUtils.clamp(g * shade, 0, 1);
+            out[offset + 2] = THREE.MathUtils.clamp(b * shade, 0, 1);
+            return;
+        }
+
+        if (this.preset === 'cryo') {
+            const iceT = this._smoothstep(0.25, 0.75, d.moisture);
+            let r = lerp(0.72, 0.86, iceT);
+            let g = lerp(0.82, 0.92, iceT);
+            let b = lerp(0.92, 0.98, iceT);
+
+            const rock = this._smoothstep(20.0, 46.0, d.height);
+            r = lerp(r, 0.36, rock * 0.75);
+            g = lerp(g, 0.44, rock * 0.75);
+            b = lerp(b, 0.56, rock * 0.75);
+
+            const chasm = this._smoothstep(0.2, 0.7, d.riftMask);
+            r = lerp(r, 0.16, chasm);
+            g = lerp(g, 0.38, chasm);
+            b = lerp(b, 0.62, chasm);
+
+            const seaBlend = 1.0 - this._smoothstep(-16.0, 1.5, d.height);
+            r = lerp(r, 0.09, seaBlend);
+            g = lerp(g, 0.24, seaBlend);
+            b = lerp(b, 0.44, seaBlend);
+
+            out[offset]     = THREE.MathUtils.clamp(r * shade, 0, 1);
+            out[offset + 1] = THREE.MathUtils.clamp(g * shade, 0, 1);
+            out[offset + 2] = THREE.MathUtils.clamp(b * shade, 0, 1);
+            return;
+        }
 
         // 1. Базовый цвет суши по температуре и влажности (плавные переходы)
         // Холодная тундра -> Умеренные равнины/леса -> Экваториальная пустыня/джунгли
@@ -329,28 +399,31 @@ export class PlanetGenerator {
             b = lerp(b, 0.45, 0.72);
         }
 
-        const shade = 0.95 + (this.detailNoise.noise(dx * 36, dy * 36, dz * 36) * 0.05);
         out[offset]     = THREE.MathUtils.clamp(r * shade, 0, 1);
         out[offset + 1] = THREE.MathUtils.clamp(g * shade, 0, 1);
         out[offset + 2] = THREE.MathUtils.clamp(b * shade, 0, 1);
     }
 
     /**
-     * Находит точку суши на заданной широте (для безопасного спавна игрока и телепорта).
+     * Находит точку суши на заданной широте (с приоритетом на освещённой Солнцем дневной стороне).
      */
-    findLandDirectionAtLatitude(latDeg = 32) {
+    findLandDirectionAtLatitude(latDeg = 32, sunDir = null) {
         const latRad = THREE.MathUtils.degToRad(latDeg);
         const y = Math.sin(latRad);
         const horiz = Math.cos(latRad);
+        let fallback = null;
 
         for (let step = 0; step < 72; step++) {
             const lon = (step / 72) * Math.PI * 2;
             const dir = new THREE.Vector3(Math.cos(lon) * horiz, y, Math.sin(lon) * horiz).normalize();
             const data = this.sampleTerrain(dir.x, dir.y, dir.z);
             if (!data.isWater && data.height > 2.0 && data.height < 22.0) {
-                return dir;
+                if (!sunDir || dir.dot(sunDir) > 0.28) {
+                    return dir;
+                }
+                if (!fallback) fallback = dir;
             }
         }
-        return new THREE.Vector3(0, 1, 0);
+        return fallback ?? new THREE.Vector3(0, 1, 0);
     }
 }

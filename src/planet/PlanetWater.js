@@ -15,6 +15,7 @@ const WATER_VERTEX_SHADER = /* glsl */ `
     attribute vec2 aWaveUV;
 
     uniform float uTime;
+    uniform vec3 uPlanetCenter;
     uniform float uWaveHeight;
     uniform float uWaveFreq;
     uniform float uWaveSpeed;
@@ -59,7 +60,7 @@ const WATER_VERTEX_SHADER = /* glsl */ `
     void main() {
         vec4 worldBase = modelMatrix * vec4(position, 1.0);
         vec3 wp = worldBase.xyz;
-        vec3 n = normalize(wp);
+        vec3 n = normalize(wp - uPlanetCenter);
 
         vec3 ref = abs(n.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
         vec3 tanU = normalize(cross(ref, n));
@@ -430,7 +431,9 @@ export class PlanetWater extends Component {
         this._fogAbyssColor = new THREE.Color(0x010812);
         this._time = 0;
 
-        this._lastPatchCenter = new THREE.Vector3(Infinity, Infinity, Infinity);
+        this._lastPatchCenterLocal = new THREE.Vector3(Infinity, Infinity, Infinity);
+        this._camLocalPos = new THREE.Vector3();
+        this._patchCenterLocal = new THREE.Vector3();
         this._patchCenterPos = new THREE.Vector3();
         this._patchTanU = new THREE.Vector3(1, 0, 0);
         this._patchTanV = new THREE.Vector3(0, 0, 1);
@@ -560,8 +563,9 @@ export class PlanetWater extends Component {
         const baseLatM = Math.asin(THREE.MathUtils.clamp(this._tmpDir.y, -1, 1)) * seaRadius;
         const baseLonM = Math.atan2(this._tmpDir.z, this._tmpDir.x) * seaRadius;
 
-        // Сохраняем базис патча для точной синхронизации с подводным шейдером near plane
-        this._patchCenterPos.copy(planetPos).addScaledVector(this._tmpDir, seaRadius);
+        // Сохраняем локальный базис патча для точной синхронизации с подводным шейдером near plane
+        this._patchCenterLocal.copy(this._tmpDir).multiplyScalar(seaRadius);
+        this._patchCenterPos.copy(planetPos).add(this._patchCenterLocal);
         this._patchTanU.copy(this._tmpTanU);
         this._patchTanV.copy(this._tmpTanV);
         this._patchBaseUV.set(baseLonM, baseLatM);
@@ -594,6 +598,7 @@ export class PlanetWater extends Component {
                 depthArr[v] = data.isWater ? data.waterDepth : Math.min(-0.01, seaLevel - data.height);
 
                 const pIdx = v * 3;
+                // Вершины в локальных координатах планеты (сам _patchMesh следует за planetPos каждый кадр!)
                 posArr[pIdx]     = this._tmpPt.x * seaRadius;
                 posArr[pIdx + 1] = this._tmpPt.y * seaRadius;
                 posArr[pIdx + 2] = this._tmpPt.z * seaRadius;
@@ -755,14 +760,37 @@ export class PlanetWater extends Component {
         const scene = this.engine?.renderer?.scene;
         if (!camera || !scene) return;
 
-        if (camera.position.distanceToSquared(this._lastPatchCenter) > 576) {
-            this._lastPatchCenter.copy(camera.position);
-            this._rebuildPatchAround(camera.position);
+        const planetPos = this.planet.transform.position;
+        const seaRadius = this.planet.radius + this.planet.generator.seaLevel;
+        this._camLocalPos.subVectors(camera.position, planetPos);
+        const camDist = this._camLocalPos.length();
+
+        // Если камера далеко от этой планеты (например, на другой планете или в космосе) — отключаем локальный патч воды
+        if (camDist > seaRadius + 750.0) {
+            if (this._patchMesh) this._patchMesh.visible = false;
+            if (this._underwaterQuad) this._underwaterQuad.visible = false;
+            if (this._dustPoints) this._dustPoints.visible = false;
+            if (this.isCameraUnderwater) {
+                this.isCameraUnderwater = false;
+                scene.fog = null;
+                scene.background = this._spaceBg;
+            }
+            return;
+        }
+        if (this._patchMesh) {
+            this._patchMesh.visible = true;
+            // Привязываем меш воды к текущему орбитальному положению планеты каждый кадр
+            this._patchMesh.position.copy(planetPos);
         }
 
-        const seaRadius = this.planet.radius + this.planet.generator.seaLevel;
-        const camDist = camera.position.distanceTo(this.planet.transform.position);
-        this._camDir.subVectors(camera.position, this.planet.transform.position).normalize();
+        // Проверяем смещение камеры в ЛОКАЛЬНЫХ координатах планеты (чтобы орбитальное движение не сдвигало воду!)
+        if (this._camLocalPos.distanceToSquared(this._lastPatchCenterLocal) > 576) {
+            this._lastPatchCenterLocal.copy(this._camLocalPos);
+            this._rebuildPatchAround(camera.position);
+        }
+        this._patchCenterPos.copy(planetPos).add(this._patchCenterLocal);
+
+        this._camDir.copy(this._camLocalPos).normalize();
         const camBiome = this.planet.sampleBiomeAt(this._camDir);
 
         // Показываем попиксельный подводный шейдер, когда камера рядом с водой или под волной

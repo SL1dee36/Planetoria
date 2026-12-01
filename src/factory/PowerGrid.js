@@ -17,6 +17,7 @@ export class PowerGrid extends Component {
         this.buildingManager = options.buildingManager;
         this.simClock = options.simClock;
         this.sunDir = (options.sunDir ?? new THREE.Vector3(0.65, 0.55, 0.52)).clone().normalize();
+        this.isActivePlanet = options.isActivePlanet ?? true;
 
         this.poleLinkRadius = options.poleLinkRadius ?? 28.0;
         this.coverageRadius = options.coverageRadius ?? 20.0;
@@ -99,7 +100,7 @@ export class PowerGrid extends Component {
                 // Освещённость солнечной панели по косинусу угла между нормалью сферы и направлением на Солнце
                 this._tmpNormal.subVectors(gen.worldPos, this.planet.transform.position).normalize();
                 const sunFactor = Math.max(0, this._tmpNormal.dot(this.sunDir));
-                supply += def.powerOutput * sunFactor;
+                supply += def.powerOutput * sunFactor * (this.planet.solarMultiplier ?? 1.0);
             }
 
             for (let c = 0; c < net.consumers.length; c++) {
@@ -118,7 +119,7 @@ export class PowerGrid extends Component {
             totalDemandAll += demand;
         }
 
-        if (this._hudEl) {
+        if (this._hudEl && this.isActivePlanet) {
             const pct = totalDemandAll > 0
                 ? Math.round(Math.min(1, totalSupplyAll / totalDemandAll) * 100)
                 : (totalSupplyAll > 0 ? 100 : 0);

@@ -645,6 +645,61 @@ export function createLogisticsStationGeometry() {
     return mergeBufferGeometries(parts);
 }
 
+/**
+ * Межпланетная башня / Космопорт: 3.2 x 13.5 x 3.2 м — пусковая шахта и стартовые фермы ракет.
+ */
+export function createInterplanetaryTowerGeometry() {
+    const parts = [];
+
+    // Массивный стартовый цоколь с заглублением -1.6 м
+    const base = new THREE.CylinderGeometry(2.15, 2.35, 2.75, 8);
+    base.translate(0, -0.225, 0);
+    addPart(parts, base, C_BASE);
+
+    // Порты загрузки/выгрузки
+    addPortFrame(parts, 1.8, C_STEEL);
+    addPortFrame(parts, -1.8, C_CYAN);
+
+    // Пусковое кольцо-платформа
+    const deck = new THREE.CylinderGeometry(2.0, 2.1, 0.5, 8);
+    deck.translate(0, 1.35, 0);
+    addPart(parts, deck, C_DARK);
+
+    // Центральный газоотводный колодец
+    const pit = new THREE.CylinderGeometry(1.15, 1.35, 0.35, 8);
+    pit.translate(0, 1.68, 0);
+    addPart(parts, pit, C_YELLOW);
+
+    // 4 вертикальные стартовые мачты-фермы по периметру
+    const mastAngles = [Math.PI * 0.25, Math.PI * 0.75, Math.PI * 1.25, Math.PI * 1.75];
+    for (const ang of mastAngles) {
+        const mx = Math.cos(ang) * 1.65;
+        const mz = Math.sin(ang) * 1.65;
+        const mast = new THREE.BoxGeometry(0.32, 10.6, 0.32);
+        mast.translate(mx, 6.85, mz);
+        addPart(parts, mast, C_STEEL);
+
+        const beacon = new THREE.BoxGeometry(0.38, 0.45, 0.38);
+        beacon.translate(mx, 12.35, mz);
+        addPart(parts, beacon, C_CYAN);
+    }
+
+    // Две обвязочные кольцевые фермы на высоте 6 м и 10.8 м
+    for (const ry of [6.0, 10.8]) {
+        const ring = new THREE.TorusGeometry(1.72, 0.16, 6, 8);
+        ring.rotateX(Math.PI * 0.5);
+        ring.translate(0, ry, 0);
+        addPart(parts, ring, C_DARK);
+    }
+
+    // Верхний радар-шпиль (13.5 м)
+    const spire = new THREE.CylinderGeometry(0.06, 0.14, 1.4, 6);
+    spire.translate(1.65, 12.9, 1.65);
+    addPart(parts, spire, C_YELLOW);
+
+    return mergeBufferGeometries(parts);
+}
+
 export function createBuildingGeometry(typeId) {
     switch (typeId) {
         case 'miner': return createMinerGeometry();
@@ -664,6 +719,7 @@ export function createBuildingGeometry(typeId) {
         case 'solar_panel_cells': return createSolarPanelCellsGeometry();
         case 'power_pole': return createPowerPoleGeometry();
         case 'logistics_station': return createLogisticsStationGeometry();
+        case 'interplanetary_tower': return createInterplanetaryTowerGeometry();
         default: return new THREE.BoxGeometry(2, 2, 2);
     }
 }

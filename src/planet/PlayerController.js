@@ -73,8 +73,16 @@ export class PlayerController extends Component {
         if (input.isKeyDown('KeyD')) moveR += 1;
         if (input.isKeyDown('KeyA')) moveR -= 1;
 
-        if (this.body.noclip) {
-            // Свободный 3D-полёт по направлению взгляда (Space — вверх, C/Ctrl — вниз)
+        // Переключение космического ранца / межпланетного полёта (F)
+        if (input.wasKeyJustPressed('KeyF')) {
+            this.body.spaceFlight = !this.body.spaceFlight;
+            if (this.body.spaceFlight) {
+                this.body.isGrounded = false;
+            }
+        }
+
+        if (this.body.noclip || this.body.spaceFlight) {
+            // Свободный 3D-полёт по направлению взгляда (Space — вверх, C/Ctrl — вниз, Shift — гипер-ускорение в космосе)
             const cosP = Math.cos(this.cameraPitch);
             const sinP = Math.sin(this.cameraPitch);
             this._lookDir
@@ -93,12 +101,26 @@ export class PlayerController extends Component {
                 .addScaledVector(this._right, moveR)
                 .addScaledVector(up, moveU);
 
+            const alt = this.transform.position.distanceTo(this.body.planet.transform.position) - this.body.planet.radius;
+            const boost = input.isKeyDown('ShiftLeft');
+
             if (this._moveDir.lengthSq() > 0) {
                 this._moveDir.normalize();
-                const flySpeed = input.isKeyDown('ShiftLeft')
-                    ? this.moveSpeed * this.sprintMultiplier * 3.0
-                    : this.moveSpeed * 2.0;
-                this.body.velocity.copy(this._moveDir).multiplyScalar(flySpeed);
+                let flySpeed;
+                if (this.body.spaceFlight) {
+                    // Адаптивная скорость от поверхности до межпланетного гипер-перелёта
+                    const altScale = THREE.MathUtils.clamp(alt / 600.0, 0, 1);
+                    const baseSpd = THREE.MathUtils.lerp(42.0, 420.0, altScale);
+                    const warpSpd = THREE.MathUtils.lerp(130.0, 1450.0, altScale);
+                    flySpeed = boost ? warpSpd : baseSpd;
+                } else {
+                    flySpeed = boost ? this.moveSpeed * this.sprintMultiplier * 3.0 : this.moveSpeed * 2.0;
+                }
+                const lerpRate = this.body.spaceFlight ? Math.min(1.0, Math.min(deltaTime, 0.05) * 6.0) : 1.0;
+                this.body.velocity.lerp(this._moveDir.multiplyScalar(flySpeed), lerpRate);
+            } else if (this.body.spaceFlight) {
+                const brake = Math.pow(0.84, Math.min(deltaTime, 0.05) * 60);
+                this.body.velocity.multiplyScalar(brake);
             } else {
                 this.body.velocity.set(0, 0, 0);
             }
@@ -208,13 +230,23 @@ export class PlayerController extends Component {
 
     _updateDebugHUD() {
         if (!this.debugEl) return;
+        const planet = this.body.planet;
         const { lat, lon } = directionToLatLon(this.body.up);
-        const alt = this.transform.position.length() - this.body.planet.radius;
-        const biome = this.body.planet.sampleBiomeAt ? this.body.planet.sampleBiomeAt(this.body.up) : null;
+        const alt = this.transform.position.distanceTo(planet.transform.position) - planet.radius;
+        const pName = planet.planetName ?? 'Планета';
+        const modeTag = this.body.spaceFlight ? ' | [КОСМОС-РАНЕЦ: F]' : '';
+
+        if (alt > 350) {
+            const altStr = alt >= 1000 ? `${(alt / 1000).toFixed(2)} км` : `${Math.round(alt)} м`;
+            this.debugEl.textContent = `Планета: ${pName} | Орбита: ${altStr}${modeTag}`;
+            return;
+        }
+
+        const biome = planet.sampleBiomeAt ? planet.sampleBiomeAt(this.body.up) : null;
         const biomeStr = biome
             ? ` | Биом: ${biome.biomeId} (${biome.temperatureCelsius}°C)${biome.isWater ? ` [ВОДА: ${biome.waterType}]` : ''}`
             : '';
         this.debugEl.textContent =
-            `Широта: ${lat.toFixed(1)}° | Долгота: ${lon.toFixed(1)}° | Высота: ${alt.toFixed(1)} м${biomeStr}`;
+            `Планета: ${pName} | ${lat.toFixed(1)}°, ${lon.toFixed(1)}° | Высота: ${alt.toFixed(1)} м${biomeStr}${modeTag}`;
     }
 }

@@ -22,6 +22,13 @@ export class Planet extends Component {
      */
     constructor(gameObject, options = {}) {
         super(gameObject);
+        this.planetId = options.planetId ?? 'terra_alpha';
+        this.planetName = options.planetName ?? 'Терра-Альфа';
+        this.preset = options.preset ?? 'temperate';
+        this.atmosphereColor = options.atmosphereColor ?? 0x4ca6ff;
+        this.solarMultiplier = options.solarMultiplier ?? 1.0;
+        this.sunDir = new THREE.Vector3(0.65, 0.55, 0.52).normalize();
+
         this.radius = options.radius ?? 2000;
         this.gravity = options.gravity ?? 32.0;
         this.seed = options.seed ?? 4201;
@@ -31,7 +38,10 @@ export class Planet extends Component {
             radius: this.radius,
             seaLevel: options.seaLevel ?? 0.0,
             maxAmplitude: options.heightAmplitude ?? 190.0,
-            craterCount: options.craterCount ?? 64
+            craterCount: options.craterCount ?? 64,
+            preset: this.preset,
+            hasWater: options.hasWater,
+            tempOffsetC: options.tempOffsetC
         });
         this.heightAmplitude = this.generator.maxAmplitude;
 
@@ -44,12 +54,16 @@ export class Planet extends Component {
         this.chunks = new Map();
         this.material = null;
         this.coreMesh = null;
+        this._farMesh = null;
+        this._atmoMesh = null;
+        this._isFarMode = false;
 
         this._frustum = new THREE.Frustum();
         this._projScreenMatrix = new THREE.Matrix4();
         this._camLocalPos = new THREE.Vector3();
         this._camDir = new THREE.Vector3();
         this._chunkDir = new THREE.Vector3();
+        this._tmpSphere = new THREE.Sphere();
         this._tmpTint = new Float32Array(4);
         this._isFirstUpdate = true;
     }
@@ -70,6 +84,7 @@ export class Planet extends Component {
         this.material.onBeforeCompile = (shader) => {
             shader.uniforms.uDetailMap = { value: detailTex };
             shader.uniforms.uCliffMap = { value: cliffTex };
+            shader.uniforms.uPlanetCenter = { value: this.transform.position };
 
             shader.vertexShader = shader.vertexShader
                 .replace(
@@ -92,6 +107,7 @@ export class Planet extends Component {
                     `#include <common>
                     uniform sampler2D uDetailMap;
                     uniform sampler2D uCliffMap;
+                    uniform vec3 uPlanetCenter;
                     varying vec3 vTriWorldPos;
                     varying vec3 vTriWorldNormal;
 
@@ -108,9 +124,10 @@ export class Planet extends Component {
                     vec3 triN = normalize(vTriWorldNormal);
                     vec3 triBlend = pow(abs(triN), vec3(4.0));
                     triBlend /= (triBlend.x + triBlend.y + triBlend.z + 1e-5);
-                    vec3 detailSample = sampleTriplanar(uDetailMap, vTriWorldPos, triBlend, 0.09);
-                    vec3 cliffSample = sampleTriplanar(uCliffMap, vTriWorldPos, triBlend, 0.06);
-                    vec3 radialUp = normalize(vTriWorldPos);
+                    vec3 localTriPos = vTriWorldPos - uPlanetCenter;
+                    vec3 detailSample = sampleTriplanar(uDetailMap, localTriPos, triBlend, 0.09);
+                    vec3 cliffSample = sampleTriplanar(uCliffMap, localTriPos, triBlend, 0.06);
+                    vec3 radialUp = normalize(localTriPos);
                     float slopeFactor = smoothstep(0.14, 0.34, 1.0 - max(0.0, dot(triN, radialUp)));
                     vec3 rockCol = vec3(0.40, 0.38, 0.39) * cliffSample;
                     diffuseColor.rgb = mix(diffuseColor.rgb * detailSample, rockCol, slopeFactor * 0.85);`
@@ -120,13 +137,132 @@ export class Planet extends Component {
         // Базовая сфера-подложка чуть ниже минимального рельефа, чтобы не было просветов на горизонте
         const coreGeo = new THREE.SphereGeometry(this.radius - this.heightAmplitude - 2.0, 64, 48);
         const coreMat = new THREE.MeshStandardMaterial({
-            color: 0x1b2638,
+            color: this.preset === 'volcanic' ? 0x2a1410 : (this.preset === 'cryo' ? 0x102238 : 0x1b2638),
             roughness: 0.95,
             metalness: 0.05
         });
         this.coreMesh = new THREE.Mesh(coreGeo, coreMat);
         this.coreMesh.receiveShadow = true;
         this.transform.add(this.coreMesh);
+
+        // Дальний орбитальный LOD-меш планеты (рельеф + биомы для вида из космоса и с соседних планет)
+        this._buildFarOrbitalMesh();
+    }
+
+    _buildFarOrbitalMesh() {
+        const farGeo = new THREE.IcosahedronGeometry(this.radius, 5);
+        const pos = farGeo.attributes.position;
+        const colors = new Float32Array(pos.count * 3);
+        const tmpColor = new Float32Array(3);
+        const dir = new THREE.Vector3();
+
+        for (let i = 0; i < pos.count; i++) {
+            dir.set(pos.getX(i), pos.getY(i), pos.getZ(i)).normalize();
+            const d = this.generator.sampleTerrain(dir.x, dir.y, dir.z);
+            const h = d.isWater ? this.generator.seaLevel : d.height;
+            const r = this.radius + h;
+            pos.setXYZ(i, dir.x * r, dir.y * r, dir.z * r);
+
+            if (d.isWater) {
+                const oceanT = THREE.MathUtils.clamp(d.waterDepth / 65.0, 0, 1);
+                if (this.preset === 'cryo') {
+                    colors[i * 3]     = THREE.MathUtils.lerp(0.12, 0.04, oceanT);
+                    colors[i * 3 + 1] = THREE.MathUtils.lerp(0.32, 0.14, oceanT);
+                    colors[i * 3 + 2] = THREE.MathUtils.lerp(0.56, 0.34, oceanT);
+                } else {
+                    colors[i * 3]     = THREE.MathUtils.lerp(0.08, 0.02, oceanT);
+                    colors[i * 3 + 1] = THREE.MathUtils.lerp(0.36, 0.12, oceanT);
+                    colors[i * 3 + 2] = THREE.MathUtils.lerp(0.54, 0.28, oceanT);
+                }
+            } else {
+                this.generator.sampleBiomeColor(dir.x, dir.y, dir.z, tmpColor, 0);
+                colors[i * 3]     = tmpColor[0];
+                colors[i * 3 + 1] = tmpColor[1];
+                colors[i * 3 + 2] = tmpColor[2];
+            }
+        }
+        farGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+        farGeo.computeVertexNormals();
+
+        const farMat = new THREE.MeshStandardMaterial({
+            vertexColors: true,
+            roughness: 0.88,
+            metalness: 0.04
+        });
+        this._farMesh = new THREE.Mesh(farGeo, farMat);
+        this._farMesh.visible = false;
+        this.transform.add(this._farMesh);
+
+        // Атмосферная оболочка: небо + дымка горизонта с поверхности И сияющее гало из космоса
+        const atmoGeo = new THREE.SphereGeometry(this.radius * 1.12, 48, 36);
+        const atmoColor = new THREE.Color(this.atmosphereColor);
+        const atmoMat = new THREE.ShaderMaterial({
+            uniforms: {
+                uColor: { value: atmoColor },
+                uPlanetCenter: { value: this.transform.position },
+                uPlanetRadius: { value: this.radius },
+                uSunDir: { value: this.sunDir }
+            },
+            vertexShader: /* glsl */ `
+                varying vec3 vWorldPos;
+                varying vec3 vLocalNormal;
+                void main() {
+                    vec4 wp = modelMatrix * vec4(position, 1.0);
+                    vWorldPos = wp.xyz;
+                    vLocalNormal = normalize(normal);
+                    gl_Position = projectionMatrix * viewMatrix * wp;
+                }
+            `,
+            fragmentShader: /* glsl */ `
+                uniform vec3 uColor;
+                uniform vec3 uPlanetCenter;
+                uniform float uPlanetRadius;
+                uniform vec3 uSunDir;
+
+                varying vec3 vWorldPos;
+                varying vec3 vLocalNormal;
+
+                void main() {
+                    vec3 camRel = cameraPosition - uPlanetCenter;
+                    float camAlt = length(camRel) - uPlanetRadius;
+                    float inSpace = smoothstep(60.0, 420.0, camAlt);
+
+                    vec3 viewDir = normalize(cameraPosition - vWorldPos);
+                    vec3 rayDir = -viewDir;
+                    vec3 radialUp = normalize(camRel);
+
+                    float daySide = smoothstep(-0.28, 0.35, dot(vLocalNormal, normalize(uSunDir)));
+
+                    // 1. Вид из космоса: яркое атмосферное кольцо по краю планеты
+                    float spaceRim = pow(clamp(1.0 - abs(dot(vLocalNormal, viewDir)), 0.0, 1.0), 2.8);
+                    float spaceAlpha = spaceRim * (0.22 + 0.58 * daySide);
+
+                    // 2. Вид с поверхности планеты: голубое/цветное небо, яркое у горизонта и мягкое в зените
+                    float elev = max(0.0, dot(rayDir, radialUp));
+                    float horizonGlow = pow(1.0 - elev, 2.4);
+                    float zenithGlow = 0.24 * (1.0 - elev * 0.55);
+                    float surfaceDay = smoothstep(-0.22, 0.28, dot(radialUp, normalize(uSunDir)));
+                    float surfaceAlpha = (horizonGlow * 0.58 + zenithGlow) * (0.14 + 0.86 * surfaceDay);
+
+                    // Солнечный ореол в атмосфере при взгляде в сторону звезды
+                    float sunHalo = pow(max(0.0, dot(rayDir, normalize(uSunDir))), 14.0) * 0.32 * surfaceDay * (1.0 - inSpace);
+
+                    vec3 skyCol = mix(uColor * 0.55, uColor * 1.18 + vec3(0.18, 0.16, 0.12), horizonGlow * (1.0 - inSpace));
+                    skyCol += vec3(1.0, 0.90, 0.70) * sunHalo;
+
+                    float alpha = mix(surfaceAlpha, spaceAlpha, inSpace);
+                    gl_FragColor = vec4(skyCol, clamp(alpha, 0.0, 0.85));
+                }
+            `,
+            transparent: true,
+            depthWrite: false,
+            blending: THREE.AdditiveBlending,
+            side: THREE.BackSide,
+            fog: false
+        });
+        this._atmoMesh = new THREE.Mesh(atmoGeo, atmoMat);
+        this._atmoMesh.frustumCulled = false;
+        this.transform.add(this._atmoMesh);
     }
 
     update() {
@@ -140,6 +276,33 @@ export class Planet extends Component {
         this._camLocalPos.copy(camera.position).sub(this.transform.position);
         const camDist = this._camLocalPos.length();
         this._camDir.copy(this._camLocalPos).normalize();
+
+        // Дальний орбитальный LOD: если камера далеко в космосе, отключаем Marching Cubes и показываем орбитальную сферу
+        const farThreshold = this.radius + this.viewRadius * 1.45;
+        const shouldBeFar = camDist > farThreshold;
+        if (this._farMesh) {
+            this._farMesh.visible = shouldBeFar;
+        }
+        if (this._atmoMesh) {
+            this._atmoMesh.visible = true;
+        }
+        if (this.coreMesh) {
+            this.coreMesh.visible = !shouldBeFar;
+        }
+        if (shouldBeFar) {
+            if (!this._isFarMode) {
+                this._isFarMode = true;
+                for (const [key, chunk] of this.chunks) {
+                    if (chunk.mesh) {
+                        this.chunksGroup.remove(chunk.mesh);
+                        chunk.mesh.geometry.dispose();
+                    }
+                    this.chunks.delete(key);
+                }
+            }
+            return;
+        }
+        this._isFarMode = false;
 
         const size = this.chunkWorldSize;
         const boundingRadius = size * Math.sqrt(3) * 0.5;
@@ -220,8 +383,10 @@ export class Planet extends Component {
                     this._chunkDir.copy(chunk.center).normalize();
                     const isBehindHorizon = this._chunkDir.dot(this._camDir) < horizonCos;
 
-                    // Frustum Culling
-                    const inFrustum = !isBehindHorizon && this._frustum.intersectsSphere(chunk.boundingSphere);
+                    // Frustum Culling (boundingSphere переводим в мировые координаты планеты)
+                    this._tmpSphere.center.copy(chunk.center).add(this.transform.position);
+                    this._tmpSphere.radius = boundingRadius;
+                    const inFrustum = !isBehindHorizon && this._frustum.intersectsSphere(this._tmpSphere);
                     if (!inFrustum) {
                         if (chunk.mesh) chunk.mesh.visible = false;
                         continue;

@@ -22,6 +22,7 @@ export class SphericalBody extends Component {
         this.groundSnapDistance = options.groundSnapDistance ?? 0.55;
         this.useGravity = options.useGravity ?? true;
         this.noclip = options.noclip ?? false;
+        this.spaceFlight = false;
 
         this.velocity = new THREE.Vector3();
         this.isGrounded = false;
@@ -65,7 +66,29 @@ export class SphericalBody extends Component {
             pos.addScaledVector(this.velocity, dt);
             this.up.subVectors(pos, planetPos).normalize();
             this.isGrounded = false;
-            alignQuaternionToUp(this.transform.quaternion, this.up, 1.0);
+            alignQuaternionToUp(this.transform.quaternion, this.up, 0.14);
+            return;
+        }
+
+        // Режим космического ранца / межпланетного перелёта (F): без гравитации, но с коллизией поверхности
+        if (this.spaceFlight) {
+            pos.addScaledVector(this.velocity, dt);
+            this.up.subVectors(pos, planetPos);
+            const curDist = this.up.length();
+            if (curDist > 0.0001) this.up.divideScalar(curDist);
+            else this.up.set(0, 1, 0);
+
+            const targetR = this.planet.getSurfaceRadiusAt(this.up) + this.groundOffset;
+            if (curDist < targetR) {
+                pos.copy(planetPos).addScaledVector(this.up, targetR);
+                const vRad = this.velocity.dot(this.up);
+                if (vRad < 0) this.velocity.addScaledVector(this.up, -vRad);
+            }
+            this.isGrounded = false;
+            this.isInWater = false;
+            this.isSubmerged = false;
+            // Плавный разворот вертикали при смене планеты в космосе
+            alignQuaternionToUp(this.transform.quaternion, this.up, 0.08);
             return;
         }
 
@@ -142,8 +165,8 @@ export class SphericalBody extends Component {
             this._resolveBuildingCollisions(pos, dt);
         }
 
-        // 7. Выравнивание локальной оси +Y объекта по нормали сферы (без gimbal lock)
-        alignQuaternionToUp(this.transform.quaternion, this.up, 1.0);
+        // 7. Выравнивание локальной оси +Y объекта по нормали сферы (плавно в воздухе, мгновенно на земле)
+        alignQuaternionToUp(this.transform.quaternion, this.up, this.isGrounded ? 1.0 : 0.15);
     }
 
     _resolveBuildingCollisions(pos, dt) {

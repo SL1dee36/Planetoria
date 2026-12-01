@@ -156,7 +156,7 @@ export class BuildingInstance {
         const def = BuildingRegistry.get(this.typeId);
         if (!def) return 0;
 
-        if (this.typeId === 'storage' || this.typeId === 'logistics_station') {
+        if (this.typeId === 'storage' || this.typeId === 'logistics_station' || this.typeId === 'interplanetary_tower') {
             const total = this.getTotalOutputCount();
             const space = def.outputCapacity - total;
             const accepted = Math.min(space, count);

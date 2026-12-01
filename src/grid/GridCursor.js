@@ -63,9 +63,10 @@ export class GridCursor extends Component {
 
         for (let i = 0; i < HOTBAR_BUILDINGS.length; i++) {
             const def = BuildingRegistry.get(HOTBAR_BUILDINGS[i]);
+            const keyLabel = (i === 9) ? '0' : String(i + 1);
             const slot = document.createElement('div');
             slot.className = 'hotbar-slot';
-            slot.innerHTML = `<span class="key">${i + 1}</span><span class="name">${def.name}</span>`;
+            slot.innerHTML = `<span class="key">${keyLabel}</span><span class="name">${def.name}</span>`;
             container.appendChild(slot);
             this._hotbarSlots.push(slot);
         }
@@ -118,6 +119,25 @@ export class GridCursor extends Component {
         this.transform.add(this._ghostGroup);
     }
 
+    /**
+     * Переключает строительный контекст на новую активную планету при межпланетном перелёте.
+     */
+    setPlanetContext(ctx) {
+        if (!ctx) return;
+        this.grid = ctx.grid;
+        this.raycaster = ctx.raycaster;
+        this.resourceField = ctx.resourceField;
+        this.buildingManager = ctx.buildingManager;
+        if (this.inventoryUI) {
+            this.inventoryUI.powerGrid = ctx.powerGrid;
+            if (this.inventoryUI.isOpen) {
+                this.inventoryUI.close();
+            }
+        }
+        this.currentHit = null;
+        this._lastDraggedBeltCell = null;
+    }
+
     update() {
         const input = this.engine.inputManager;
 
@@ -126,9 +146,10 @@ export class GridCursor extends Component {
             this.isBuildMode = !this.isBuildMode;
         }
 
-        // Выбор здания в хотбаре (1..4 или колесо мыши)
+        // Выбор здания в хотбаре (1..9, 0 или колесо мыши)
         for (let i = 0; i < HOTBAR_BUILDINGS.length; i++) {
-            if (input.wasKeyJustPressed(`Digit${i + 1}`)) {
+            const code = (i === 9) ? 'Digit0' : `Digit${i + 1}`;
+            if (input.wasKeyJustPressed(code)) {
                 this.selectedSlot = i;
                 this._refreshHotbarUI();
             }
