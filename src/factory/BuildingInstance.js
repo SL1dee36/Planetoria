@@ -26,6 +26,9 @@ export class BuildingInstance {
         this.powerSatisfaction = 1.0;
         this.isPowered = true;
         this.filterItemId = null; // Опциональный фильтр для сортировщика
+        this.logisticsMode = 'supply'; // 'supply' | 'demand' | 'storage'
+        this.logisticsFilterItemId = null; // Предмет для башни дронов
+        this.activeDrones = 0;
 
         /** @type {Map<string, number>} */
         this.inputs = new Map();
@@ -153,7 +156,7 @@ export class BuildingInstance {
         const def = BuildingRegistry.get(this.typeId);
         if (!def) return 0;
 
-        if (this.typeId === 'storage') {
+        if (this.typeId === 'storage' || this.typeId === 'logistics_station') {
             const total = this.getTotalOutputCount();
             const space = def.outputCapacity - total;
             const accepted = Math.min(space, count);

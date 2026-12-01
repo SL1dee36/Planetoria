@@ -126,7 +126,12 @@ export class InserterSystem extends Component {
             return true;
         }
 
-        if (target.typeId === 'smelter' || target.typeId === 'assembler' || target.typeId === 'storage') {
+        if (
+            target.typeId === 'smelter' ||
+            target.typeId === 'assembler' ||
+            target.typeId === 'storage' ||
+            target.typeId === 'logistics_station'
+        ) {
             return target.insertItem(itemId, 1) > 0;
         }
 

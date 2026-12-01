@@ -346,6 +346,32 @@ export function createPowerPoleGeometry() {
     return mergeBufferGeometries(parts);
 }
 
+export function createLogisticsStationGeometry() {
+    const parts = [];
+
+    // Массивное основание
+    const base = new THREE.CylinderGeometry(1.55, 1.75, 0.5, 8);
+    base.translate(0, 0.25, 0);
+    parts.push(base);
+
+    // Несущая башня
+    const tower = new THREE.CylinderGeometry(0.95, 1.25, 3.2, 8);
+    tower.translate(0, 2.1, 0);
+    parts.push(tower);
+
+    // Верхняя посадочная платформа для дронов
+    const pad = new THREE.CylinderGeometry(1.65, 1.45, 0.35, 8);
+    pad.translate(0, 3.85, 0);
+    parts.push(pad);
+
+    // Маяк-антенна
+    const antenna = new THREE.CylinderGeometry(0.08, 0.14, 1.1, 6);
+    antenna.translate(0.9, 4.55, 0.9);
+    parts.push(antenna);
+
+    return mergeBufferGeometries(parts);
+}
+
 export function createBuildingGeometry(typeId) {
     switch (typeId) {
         case 'miner': return createMinerGeometry();
@@ -358,6 +384,7 @@ export function createBuildingGeometry(typeId) {
         case 'inserter': return createInserterGeometry();
         case 'solar_panel': return createSolarPanelGeometry();
         case 'power_pole': return createPowerPoleGeometry();
+        case 'logistics_station': return createLogisticsStationGeometry();
         default: return new THREE.BoxGeometry(2, 2, 2);
     }
 }

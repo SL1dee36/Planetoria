@@ -290,6 +290,60 @@ export class InventoryUI {
             return;
         }
 
+        // Логистическая станция дронов (режим Supply/Demand + фильтр + буфер)
+        if (b.typeId === 'logistics_station') {
+            const modeRow = document.createElement('div');
+            modeRow.style.cssText = 'display:flex;gap:6px;';
+            for (const m of [
+                { id: 'supply', label: 'Отдача (Supply)' },
+                { id: 'demand', label: 'Запрос (Demand)' },
+                { id: 'storage', label: 'Буфер' }
+            ]) {
+                const btn = document.createElement('button');
+                btn.textContent = m.label;
+                const active = b.logisticsMode === m.id;
+                btn.style.cssText = `padding:5px 8px;border-radius:4px;font-size:11px;cursor:pointer;border:1px solid ${active ? '#8b5cf6' : '#334155'};background:${active ? 'rgba(139,92,246,0.28)' : '#1e293b'};color:#e2e8f0;`;
+                btn.addEventListener('click', () => {
+                    b.logisticsMode = m.id;
+                    this.render();
+                });
+                modeRow.appendChild(btn);
+            }
+            this._buildingPanel.appendChild(modeRow);
+
+            const filtLabel = document.createElement('div');
+            filtLabel.textContent = `Ресурс станции (${b.activeDrones} дронов в полёте):`;
+            filtLabel.style.cssText = 'font-size:11px;color:#94a3b8;';
+            this._buildingPanel.appendChild(filtLabel);
+
+            const filtGrid = document.createElement('div');
+            filtGrid.style.cssText = 'display:flex;flex-wrap:wrap;gap:5px;';
+            for (const opt of [{ id: null, name: 'Любой' }, ...ItemRegistry.getAll()]) {
+                const btn = document.createElement('button');
+                btn.textContent = opt.name;
+                const active = b.logisticsFilterItemId === opt.id;
+                btn.style.cssText = `padding:4px 7px;border-radius:4px;font-size:11px;cursor:pointer;border:1px solid ${active ? '#8b5cf6' : '#334155'};background:${active ? 'rgba(139,92,246,0.25)' : '#1e293b'};color:#e2e8f0;`;
+                btn.addEventListener('click', () => {
+                    b.logisticsFilterItemId = opt.id;
+                    this.render();
+                });
+                filtGrid.appendChild(btn);
+            }
+            this._buildingPanel.appendChild(filtGrid);
+
+            const storGrid = document.createElement('div');
+            storGrid.style.cssText = 'display: grid; grid-template-columns: repeat(4, 60px); gap: 6px; margin-top: 4px;';
+            const outEntries = [...b.outputs.entries()];
+            for (let i = 0; i < 8; i++) {
+                const entry = outEntries[i];
+                storGrid.appendChild(this._createSlotEl(entry ? entry[0] : null, entry ? entry[1] : 0, (e, btn) => {
+                    this._onBuildingOutputClick(b, entry ? entry[0] : null, entry ? entry[1] : 0, e, btn);
+                }));
+            }
+            this._buildingPanel.appendChild(storGrid);
+            return;
+        }
+
         // Склад (16 слотов + кнопка "Забрать всё")
         if (b.typeId === 'storage') {
             const storHeader = document.createElement('div');
@@ -494,7 +548,7 @@ export class InventoryUI {
         }
 
         if (this.heldItem) {
-            if (building.typeId === 'storage') {
+            if (building.typeId === 'storage' || building.typeId === 'logistics_station') {
                 const tryCount = button === 2 ? 1 : this.heldItem.count;
                 const accepted = building.insertItem(this.heldItem.itemId, tryCount);
                 this.heldItem.count -= accepted;

@@ -110,6 +110,20 @@ export const BUILDINGS = {
         powerDemand: 0,
         coverageRadius: 20.0,
         linkRadius: 28.0
+    },
+    logistics_station: {
+        id: 'logistics_station',
+        name: 'Дрон-башня',
+        hotkey: 'Digit9',
+        slotIndex: 9,
+        requiresDeposit: false,
+        color: 0x8b5cf6,
+        size: [3.1, 4.6, 3.1],
+        colliderRadius: 1.6,
+        colliderHeight: 4.5,
+        powerDemand: 400,
+        outputCapacity: 400,
+        maxDrones: 4
     }
 };
 
@@ -121,7 +135,8 @@ export const HOTBAR_BUILDINGS = [
     'conveyor',
     'inserter',
     'solar_panel',
-    'power_pole'
+    'power_pole',
+    'logistics_station'
 ];
 
 export class BuildingRegistry {

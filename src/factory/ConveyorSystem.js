@@ -67,9 +67,10 @@ export class ConveyorSystem extends Component {
     tick() {
         const buildings = this.buildingManager.buildings;
 
-        // 1. Выгрузка из выходных портов производственных зданий (-Z) на стоящий перед портом конвейер
+        // 1. Выгрузка из выходных портов производственных зданий (-Z) и Demand-станций на конвейер
         for (const building of buildings.values()) {
             if (building.typeId === 'conveyor' || building.typeId === 'storage' || building.outputs.size === 0) continue;
+            if (building.typeId === 'logistics_station' && building.logisticsMode !== 'demand') continue;
 
             const [du, dv] = DIR_OFFSETS[building.rotationIndex & 3];
             const frontCell = this.grid.getNeighbor(building.faceId, building.u, building.v, du, dv);
@@ -110,7 +111,8 @@ export class ConveyorSystem extends Component {
                     } else if (
                         nextBuilding.typeId === 'smelter' ||
                         nextBuilding.typeId === 'assembler' ||
-                        nextBuilding.typeId === 'storage'
+                        nextBuilding.typeId === 'storage' ||
+                        nextBuilding.typeId === 'logistics_station'
                     ) {
                         const accepted = nextBuilding.insertItem(head.itemId, 1);
                         transferred = accepted > 0;

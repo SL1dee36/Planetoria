@@ -17,6 +17,7 @@ import { BuildingManager } from './factory/BuildingManager.js';
 import { ConveyorSystem } from './factory/ConveyorSystem.js';
 import { InserterSystem } from './factory/InserterSystem.js';
 import { PowerGrid } from './factory/PowerGrid.js';
+import { DroneLogisticsSystem } from './factory/DroneLogisticsSystem.js';
 import { PlayerInventory } from './player/PlayerInventory.js';
 import { InventoryUI } from './ui/InventoryUI.js';
 
@@ -177,6 +178,15 @@ inserterObj.addComponent(InserterSystem, {
     simClock
 });
 engine.addGameObject(inserterObj);
+
+const droneObj = new GameObject('DroneLogisticsSystem');
+droneObj.addComponent(DroneLogisticsSystem, {
+    planet,
+    buildingManager,
+    powerGrid,
+    simClock
+});
+engine.addGameObject(droneObj);
 
 const cursorObj = new GameObject('GridCursor');
 cursorObj.addComponent(GridCursor, {
