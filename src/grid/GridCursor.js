@@ -28,6 +28,7 @@ export class GridCursor extends Component {
         this.selectedSlot = 0; // Индекс в HOTBAR_BUILDINGS
         this.rotationIndex = 0; // 0..3 (кратно 90° вокруг нормали сферы)
         this.currentHit = null;
+        this._lastDraggedBeltCell = null;
 
         this._cellFrameMesh = null;
         this._ghostGroup = null;
@@ -215,15 +216,53 @@ export class GridCursor extends Component {
 
         // Строительство (ЛКМ) и снос (ПКМ)
         if (input.isPointerLocked() && this.buildingManager && inRange) {
-            if (input.wasMouseButtonJustPressed(0) && canPlaceHere) {
-                this.buildingManager.placeBuilding(selectedTypeId, activeCell, this.rotationIndex);
+            if (selectedTypeId === 'conveyor' && input.isMouseButtonDown(0)) {
+                this._handleConveyorDragBuild(activeCell, canPlaceHere);
+            } else {
+                this._lastDraggedBeltCell = null;
+                if (input.wasMouseButtonJustPressed(0) && canPlaceHere) {
+                    this.buildingManager.placeBuilding(selectedTypeId, activeCell, this.rotationIndex);
+                }
             }
             if (input.wasMouseButtonJustPressed(2) && hoveredBuilding) {
                 this.buildingManager.removeBuilding(hoveredBuilding.cellId);
             }
+        } else {
+            this._lastDraggedBeltCell = null;
         }
 
         this._updateHUD(hit, hoveredBuilding, canPlaceHere);
+    }
+
+    /**
+     * Непрерывная протяжка конвейеров с автоматическим поворотом предыдущего сегмента
+     * в сторону следующего шага (как в Factorio / DSP).
+     */
+    _handleConveyorDragBuild(activeCell, canPlaceHere) {
+        if (this._lastDraggedBeltCell && this._lastDraggedBeltCell.cellId === activeCell.cellId) {
+            return;
+        }
+
+        let targetRot = this.rotationIndex;
+
+        if (this._lastDraggedBeltCell) {
+            const prev = this._lastDraggedBeltCell;
+            const dirOffsets = [[0, 1], [1, 0], [0, -1], [-1, 0]];
+            for (let r = 0; r < 4; r++) {
+                const n = this.grid.getNeighbor(prev.faceId, prev.u, prev.v, dirOffsets[r][0], dirOffsets[r][1]);
+                if (n.cellId === activeCell.cellId) {
+                    targetRot = r;
+                    this.rotationIndex = r;
+                    this.buildingManager.setBuildingRotation(prev.cellId, r);
+                    break;
+                }
+            }
+        }
+
+        if (canPlaceHere) {
+            this.buildingManager.placeBuilding('conveyor', activeCell, targetRot);
+            this._lastDraggedBeltCell = { ...activeCell };
+        }
     }
 
     _interactWithBuilding(building) {

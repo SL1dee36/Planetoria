@@ -172,15 +172,15 @@ export function createStorageGeometry() {
 export function createConveyorGeometry() {
     const parts = [];
 
-    const bed = new THREE.BoxGeometry(1.3, 0.22, 3.0);
+    const bed = new THREE.BoxGeometry(1.3, 0.22, 3.14);
     bed.translate(0, 0.26, 0);
     parts.push(bed);
 
-    const railL = new THREE.BoxGeometry(0.14, 0.36, 3.0);
+    const railL = new THREE.BoxGeometry(0.14, 0.36, 3.14);
     railL.translate(-0.7, 0.34, 0);
     parts.push(railL);
 
-    const railR = new THREE.BoxGeometry(0.14, 0.36, 3.0);
+    const railR = new THREE.BoxGeometry(0.14, 0.36, 3.14);
     railR.translate(0.7, 0.34, 0);
     parts.push(railR);
 
@@ -208,13 +208,13 @@ export function createConveyorTurnLeftGeometry() {
     const parts = [];
 
     // Входная секция (-X -> центр)
-    const bedIn = new THREE.BoxGeometry(1.5, 0.22, 1.3);
-    bedIn.translate(-0.75, 0.26, 0);
+    const bedIn = new THREE.BoxGeometry(1.6, 0.22, 1.3);
+    bedIn.translate(-0.8, 0.26, 0);
     parts.push(bedIn);
 
     // Выходная секция (центр -> -Z)
-    const bedOut = new THREE.BoxGeometry(1.3, 0.22, 2.15);
-    bedOut.translate(0, 0.26, -0.425);
+    const bedOut = new THREE.BoxGeometry(1.3, 0.22, 2.25);
+    bedOut.translate(0, 0.26, -0.475);
     parts.push(bedOut);
 
     // Направляющие бортики
@@ -249,12 +249,12 @@ export function createConveyorTurnLeftGeometry() {
 export function createConveyorTurnRightGeometry() {
     const parts = [];
 
-    const bedIn = new THREE.BoxGeometry(1.5, 0.22, 1.3);
-    bedIn.translate(0.75, 0.26, 0);
+    const bedIn = new THREE.BoxGeometry(1.6, 0.22, 1.3);
+    bedIn.translate(0.8, 0.26, 0);
     parts.push(bedIn);
 
-    const bedOut = new THREE.BoxGeometry(1.3, 0.22, 2.15);
-    bedOut.translate(0, 0.26, -0.425);
+    const bedOut = new THREE.BoxGeometry(1.3, 0.22, 2.25);
+    bedOut.translate(0, 0.26, -0.475);
     parts.push(bedOut);
 
     const railOuter = new THREE.BoxGeometry(0.14, 0.36, 2.2);

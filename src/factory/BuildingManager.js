@@ -89,8 +89,9 @@ export class BuildingManager extends Component {
 
         for (const building of this.buildings.values()) {
             const def = BuildingRegistry.get(building.typeId);
-            const radius = def?.colliderRadius > 0 ? def.colliderRadius : 1.1;
-            const height = def?.colliderHeight ?? 1.2;
+            const isBelt = building.typeId === 'conveyor';
+            const radius = isBelt ? 0.6 : (def?.colliderRadius > 0 ? def.colliderRadius : 1.1);
+            const height = isBelt ? 0.45 : (def?.colliderHeight ?? 1.2);
 
             // Центр объёма здания приподнят на половину высоты по нормали
             this._tmpToCenter.set(0, 1, 0).applyQuaternion(building.quaternion);
@@ -100,7 +101,7 @@ export class BuildingManager extends Component {
             if (proj < 0 || proj > bestDist) continue;
 
             const perpDistSq = this._tmpToCenter.lengthSq() - proj * proj;
-            const hitR = Math.max(radius, height * 0.55);
+            const hitR = isBelt ? 0.65 : Math.max(radius, height * 0.55);
             if (perpDistSq <= hitR * hitR) {
                 bestDist = proj;
                 best = building;
@@ -125,6 +126,26 @@ export class BuildingManager extends Component {
         }
 
         return true;
+    }
+
+    /**
+     * Обновляет поворот существующего здания (используется при авто-стыковке конвейеров).
+     */
+    setBuildingRotation(cellId, rotationIndex) {
+        const building = this.buildings.get(cellId);
+        if (!building) return;
+
+        building.rotationIndex = rotationIndex & 3;
+        this.grid.getCellTransform(
+            building.faceId,
+            building.u,
+            building.v,
+            building.rotationIndex,
+            building.worldPos,
+            building.quaternion
+        );
+        this._updateConveyorShapesAround(building.faceId, building.u, building.v);
+        this._dirty = true;
     }
 
     /**
