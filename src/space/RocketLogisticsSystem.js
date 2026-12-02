@@ -7,6 +7,7 @@
 import * as THREE from 'three';
 import { Component } from '../../kernel/lumina/index.js';
 import { BuildingRegistry } from '../data/BuildingRegistry.js';
+import { AU_METERS } from './SpaceScale.js';
 
 const MAX_ROCKETS = 64;
 const MIN_PAYLOAD = 10;
@@ -243,8 +244,11 @@ export class RocketLogisticsSystem extends Component {
 
             srcB.activeDrones++;
 
-            const dist = srcB.worldPos.distanceTo(chosenDst.building.worldPos);
-            const cruiseDuration = Math.max(6.0, dist / CRUISE_SPEED);
+            const dx = chosenDst.ctx.spacePos.x - src.ctx.spacePos.x;
+            const dy = chosenDst.ctx.spacePos.y - src.ctx.spacePos.y;
+            const dz = chosenDst.ctx.spacePos.z - src.ctx.spacePos.z;
+            const spaceDist = Math.sqrt(dx * dx + dy * dy + dz * dz);
+            const cruiseDuration = Math.min(60.0, Math.max(10.0, (spaceDist / AU_METERS) * 4.5));
 
             this.rockets.push({
                 srcCtx: src.ctx,

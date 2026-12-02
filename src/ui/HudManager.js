@@ -6,6 +6,7 @@ import { Component } from '../../kernel/lumina/index.js';
 import { BuildingRegistry } from '../data/BuildingRegistry.js';
 import { ItemRegistry } from '../data/ItemRegistry.js';
 import { RecipeRegistry } from '../data/RecipeRegistry.js';
+import { formatDistance } from '../space/SpaceScale.js';
 
 export class HudManager extends Component {
     /**
@@ -146,12 +147,8 @@ export class HudManager extends Component {
                 }
             }
 
-            const distMeters = pPos
-                ? Math.max(0, pPos.distanceTo(ctx.planetObj.transform.position) - ctx.planet.radius)
-                : 0;
-            const distStr = distMeters >= 1000
-                ? `${(distMeters / 1000).toFixed(1)} км`
-                : `${Math.round(distMeters)} м`;
+            const distMeters = this.starSystem.getDistanceToPlanetSurface(ctx);
+            const distStr = formatDistance(distMeters);
 
             const presetLabel = ctx.planet.preset === 'volcanic'
                 ? 'Вулканическая пустыня'
@@ -173,9 +170,9 @@ export class HudManager extends Component {
                     <strong style="color:${ctx.markerColor};font-size:14px;">● ${ctx.name}</strong>
                     ${isCurrent ? '<span style="font-size:10px;padding:2px 6px;border-radius:4px;background:rgba(56,189,248,0.2);color:#7dd3fc;">ВЫ ЗДЕСЬ</span>' : ''}
                 </div>
-                <div style="font-size:11px;color:#94a3b8;">${presetLabel}</div>
+                <div style="font-size:11px;color:#94a3b8;">${presetLabel} • Орбита ${ctx.orbitRadiusAU} а.е.</div>
                 <div style="font-size:12px;line-height:1.55;color:#cbd5e1;">
-                    <div>Радиус: <strong>${ctx.planet.radius} м</strong> | Солнце: <strong>×${ctx.planet.solarMultiplier}</strong></div>
+                    <div>Радиус: <strong>${(ctx.planet.radius / 1000).toFixed(1)} км</strong> | Солнце: <strong>×${ctx.planet.solarMultiplier}</strong></div>
                     <div>Постройки: <strong>${bCount}</strong> | Космопорты: <strong>${ports}</strong></div>
                     <div>Энергия: <strong style="color:#4ade80;">${Math.round(supply)}</strong> / <strong style="color:#f59e0b;">${Math.round(demand)} кВт</strong></div>
                     <div>Дистанция: <strong>${distStr}</strong></div>
@@ -186,7 +183,7 @@ export class HudManager extends Component {
             btn.textContent = isCurrent ? 'На поверхность' : 'Перелететь на планету';
             btn.style.cssText = `margin-top:4px;padding:6px 10px;border-radius:6px;cursor:pointer;font-size:12px;font-weight:600;border:1px solid ${ctx.markerColor};background:rgba(15,23,42,0.85);color:#f1f5f9;`;
             btn.addEventListener('click', () => {
-                this._teleportToPlanet(ctx);
+                this.starSystem.teleportPlayerToPlanet(ctx);
                 this.closeStarMap();
             });
             card.appendChild(btn);

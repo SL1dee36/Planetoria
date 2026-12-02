@@ -15,16 +15,16 @@ import {
     createTerrainBasaltTexture
 } from '../factory/ProceduralTextures.js';
 
-// 8 плавных уровней LOD для 3D Marching Cubes (chunkWorldSize = 64 м, viewRadius = 1400 м)
+// 8 оптимизированных уровней LOD для 3D Marching Cubes (chunkWorldSize = 64 м, viewRadius = 1400 м)
 const LOD_CONFIGS = [
-    { cellsPerAxis: 32, maxDistance: 95 },      // LOD 0: ультра-детализация (шаг 2.0 м)
-    { cellsPerAxis: 24, maxDistance: 165 },     // LOD 1: высокая детализация (шаг 2.67 м)
-    { cellsPerAxis: 16, maxDistance: 270 },     // LOD 2: ближний план (шаг 4.0 м)
-    { cellsPerAxis: 12, maxDistance: 410 },     // LOD 3: средний план (шаг 5.33 м)
-    { cellsPerAxis: 8,  maxDistance: 600 },     // LOD 4: средне-дальний (шаг 8.0 м)
-    { cellsPerAxis: 6,  maxDistance: 840 },     // LOD 5: дальний (шаг 10.67 м)
-    { cellsPerAxis: 4,  maxDistance: 1120 },    // LOD 6: очень дальний (шаг 16.0 м)
-    { cellsPerAxis: 2,  maxDistance: Infinity } // LOD 7: переход к гибридному горизонту (шаг 32.0 м)
+    { cellsPerAxis: 20, maxDistance: 105 },     // LOD 0: высокая детализация вблизи (шаг 3.2 м, в 4x быстрее 32^3)
+    { cellsPerAxis: 16, maxDistance: 185 },     // LOD 1: шаг 4.0 м
+    { cellsPerAxis: 12, maxDistance: 290 },     // LOD 2: шаг 5.33 м
+    { cellsPerAxis: 10, maxDistance: 430 },     // LOD 3: шаг 6.4 м
+    { cellsPerAxis: 8,  maxDistance: 620 },     // LOD 4: шаг 8.0 м
+    { cellsPerAxis: 6,  maxDistance: 860 },     // LOD 5: шаг 10.67 м
+    { cellsPerAxis: 4,  maxDistance: 1140 },    // LOD 6: шаг 16.0 м
+    { cellsPerAxis: 2,  maxDistance: Infinity } // LOD 7: дальний горизонт (шаг 32.0 м)
 ];
 
 export class Planet extends Component {
@@ -561,16 +561,23 @@ export class Planet extends Component {
 
     _buildChunkAtLod(chunk, lodIndex) {
         const cellsPerAxis = LOD_CONFIGS[lodIndex].cellsPerAxis;
-        const voxelSize = this.chunkWorldSize / cellsPerAxis;
+        // Перекрытие чанка на 0.55 шага вокселя с каждой стороны закрывает щели (T-junction cracks)
+        // на стыках соседних уровней LOD без увеличения числа вокселей!
+        const baseStep = this.chunkWorldSize / cellsPerAxis;
+        const pad = baseStep * 0.55;
+        const voxelSize = (this.chunkWorldSize + pad * 2.0) / cellsPerAxis;
+        const useFastNormals = lodIndex >= 2;
 
         const meshData = buildMarchingCubesChunk({
-            originX: chunk.originX,
-            originY: chunk.originY,
-            originZ: chunk.originZ,
+            originX: chunk.originX - pad,
+            originY: chunk.originY - pad,
+            originZ: chunk.originZ - pad,
             cellsPerAxis,
             voxelSize,
             sampleSDF: (x, y, z) => this.sampleSDF(x, y, z),
-            sampleNormal: (x, y, z, out, off) => this._sampleNormal(x, y, z, out, off),
+            sampleNormal: useFastNormals
+                ? (_x, _y, _z, out, off) => { out[off] = 0; out[off + 1] = 1; out[off + 2] = 0; }
+                : (x, y, z, out, off) => this._sampleNormal(x, y, z, out, off),
             sampleColor: (x, y, z, out, off) => this._sampleColor(x, y, z, out, off)
         });
 
@@ -590,14 +597,19 @@ export class Planet extends Component {
         geometry.setAttribute('normal', new THREE.BufferAttribute(meshData.normals, 3));
         geometry.setAttribute('color', new THREE.BufferAttribute(meshData.colors, 3));
         geometry.setIndex(new THREE.BufferAttribute(meshData.indices, 1));
+        if (useFastNormals) {
+            geometry.computeVertexNormals();
+        }
         geometry.computeBoundingSphere();
 
+        const shouldCastShadow = lodIndex <= 2;
         if (chunk.mesh) {
             chunk.mesh.geometry.dispose();
             chunk.mesh.geometry = geometry;
+            chunk.mesh.castShadow = shouldCastShadow;
         } else {
             const mesh = new THREE.Mesh(geometry, this.material);
-            mesh.castShadow = true;
+            mesh.castShadow = shouldCastShadow;
             mesh.receiveShadow = true;
             chunk.mesh = mesh;
             this.chunksGroup.add(mesh);

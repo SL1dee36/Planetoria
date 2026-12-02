@@ -20,7 +20,7 @@ import { RocketLogisticsSystem } from './space/RocketLogisticsSystem.js';
 const engine = new Engine('gameCanvas');
 engine.renderer.scene.background = new THREE.Color(0x04070d);
 engine.renderer.camera.near = 0.25;
-engine.renderer.camera.far = 260000;
+engine.renderer.camera.far = 360000;
 engine.renderer.camera.updateProjectionMatrix();
 
 // 2. Космическое освещение (направление задаётся звездой Helios-Prime через StarSystem)
@@ -43,14 +43,15 @@ sunLight.shadow.camera.bottom = -shadowExtent;
 engine.renderer.scene.add(sunLight);
 engine.renderer.scene.add(sunLight.target);
 
-// 3. Дальний звёздный фон (за пределами орбит всех планет)
+// 3. Дальний звёздный фон (вращается вместе со звёздным небом при осевом вращении планеты)
+let starFieldMesh = null;
 {
-    const starCount = 2400;
+    const starCount = 2600;
     const starPositions = new Float32Array(starCount * 3);
     for (let i = 0; i < starCount; i++) {
         const theta = Math.random() * Math.PI * 2;
         const phi = Math.acos(2 * Math.random() - 1);
-        const r = 140000 + Math.random() * 75000;
+        const r = 240000 + Math.random() * 65000;
         starPositions[i * 3]     = r * Math.sin(phi) * Math.cos(theta);
         starPositions[i * 3 + 1] = r * Math.sin(phi) * Math.sin(theta);
         starPositions[i * 3 + 2] = r * Math.cos(phi);
@@ -59,11 +60,13 @@ engine.renderer.scene.add(sunLight.target);
     starGeo.setAttribute('position', new THREE.BufferAttribute(starPositions, 3));
     const starMat = new THREE.PointsMaterial({
         color: 0xddeeff,
-        size: 210,
+        size: 320,
         sizeAttenuation: true,
         fog: false
     });
-    engine.renderer.scene.add(new THREE.Points(starGeo, starMat));
+    starFieldMesh = new THREE.Points(starGeo, starMat);
+    starFieldMesh.frustumCulled = false;
+    engine.renderer.scene.add(starFieldMesh);
 }
 
 // 4. Фиксированные часы симуляции (30 TPS)
@@ -74,13 +77,14 @@ const simClock = simObj.addComponent(SimulationClock, {
 });
 engine.addGameObject(simObj);
 
-// 5. Звёздная система Helios-Prime + 3 сферические планеты с разными биомами и орбитами
+// 5. Звёздная система Helios-Prime (1 а.е. = 2 500 км, звезда на 50 а.е., планеты через 10 а.е.)
 const starSystemObj = new GameObject('StarSystem');
 const starSystem = starSystemObj.addComponent(StarSystem, {
     simClock,
     sunLight,
+    starFieldMesh,
     starName: 'Helios-Prime',
-    starRadius: 5200
+    starRadius: 2_600_000
 });
 engine.addGameObject(starSystemObj);
 
@@ -102,10 +106,11 @@ const terraCtx = starSystem.addPlanet({
     seed: 4201,
     resourceSeed: 7731,
     patchCount: 420,
-    orbitRadius: 55000,
+    orbitRadiusAU: 50.0,
     orbitAngle: 0.35,
-    orbitSpeed: 0.00004,
-    orbitInclination: 0.03,
+    orbitSpeed: 0.0000045,
+    orbitInclination: 0.025,
+    spinSpeed: 0.0085,
     spawnLat: 32
 });
 
@@ -128,10 +133,11 @@ const pyrosCtx = starSystem.addPlanet({
     seed: 8821,
     resourceSeed: 9123,
     patchCount: 280,
-    orbitRadius: 32000,
-    orbitAngle: 0.85,
-    orbitSpeed: 0.00007,
-    orbitInclination: -0.05,
+    orbitRadiusAU: 40.0,
+    orbitAngle: 0.42,
+    orbitSpeed: 0.0000065,
+    orbitInclination: -0.035,
+    spinSpeed: 0.012,
     spawnLat: 18
 });
 
@@ -154,10 +160,11 @@ const cryosCtx = starSystem.addPlanet({
     seed: 1337,
     resourceSeed: 5519,
     patchCount: 310,
-    orbitRadius: 82000,
-    orbitAngle: -0.18,
-    orbitSpeed: 0.000025,
-    orbitInclination: 0.06,
+    orbitRadiusAU: 60.0,
+    orbitAngle: 0.27,
+    orbitSpeed: 0.0000032,
+    orbitInclination: 0.04,
+    spinSpeed: 0.006,
     spawnLat: 26
 });
 
@@ -416,15 +423,8 @@ engine.addGameObject(hudObj);
             dbg.log(`Планета "${args[0]}" не найдена. Доступны: terra, pyros, cryos`, 'warn');
             return;
         }
-        const dir = target.spawnDir;
-        const r = target.planet.getSurfaceRadiusAt(dir) + 8.0;
-        playerObj.transform.position
-            .copy(target.planetObj.transform.position)
-            .addScaledVector(dir, r);
-        playerBody.velocity.set(0, 0, 0);
-        playerBody.spaceFlight = false;
-        starSystem.setActivePlanet(target);
-        dbg.log(`Телепорт на ${target.name} (R=${target.planet.radius} м, Солнце ×${target.planet.solarMultiplier})`, 'success');
+        starSystem.teleportPlayerToPlanet(target);
+        dbg.log(`Телепорт на ${target.name} (R=${target.planet.radius} м, орбита ${target.orbitRadiusAU} а.е., Солнце ×${target.planet.solarMultiplier})`, 'success');
     });
 
     dbg.registerCommand('tp_lat', 'Телепорт на заданную широту (-90..90) текущей планеты: tp_lat <градусы> [долгота]', (args) => {

@@ -1,7 +1,7 @@
 // src/space/StarSystem.js
-// Менеджер звёздной системы: центральная звезда Helios-Prime, несколько сферических планет
-// на 3D-орбитах, орбитальное движение с синхронизацией локальных фабрик,
-// автоматическая смена активной планеты при межпланетных перелётах и 3D-маркеры на HUD.
+// Космос 2.0: гелиоцентрические float64-координаты (1 а.е. = 2 500 км, звезда на 50 а.е.,
+// планеты через ~10 а.е.), Floating Origin против float32-дрожания, Scaled Space для
+// гигантской звезды и дальних планет, осевое вращение планет (смена дня/ночи) и орбиты.
 
 import * as THREE from 'three';
 import { Component, GameObject } from '../../kernel/lumina/index.js';
@@ -17,6 +17,12 @@ import { SplineConveyorSystem } from '../factory/SplineConveyorSystem.js';
 import { InserterSystem } from '../factory/InserterSystem.js';
 import { DroneLogisticsSystem } from '../factory/DroneLogisticsSystem.js';
 import { DrillParticleSystem } from '../fx/DrillParticleSystem.js';
+import { AU_METERS, formatDistance } from './SpaceScale.js';
+
+const FLOATING_ORIGIN_LIMIT = 18000; // Перецентрируем Floating Origin при удалении на 18 км
+const SCALED_PLANET_THRESHOLD = 95000; // Ближе 95 км — 1:1 реальный масштаб, дальше — Scaled Space
+const SCALED_PLANET_SHELL = 165000;
+const SCALED_STAR_SHELL = 215000;
 
 export class StarSystem extends Component {
     /**
@@ -27,9 +33,14 @@ export class StarSystem extends Component {
         super(gameObject);
         this.simClock = options.simClock;
         this.sunLight = options.sunLight ?? null;
-        this.starRadius = options.starRadius ?? 1250;
+        this.starFieldMesh = options.starFieldMesh ?? null;
+        this.starRadius = options.starRadius ?? 2_600_000; // Гигантская звезда (~1.04 а.е. радиус -> ~2.4° на небе с 50 а.е.)
         this.starName = options.starName ?? 'Helios-Prime';
-        this.starPosition = new THREE.Vector3(0, 0, 0);
+
+        // Истинная float64 позиция звезды (в центре системы)
+        this.starSpacePos = { x: 0, y: 0, z: 0 };
+        // Текущий Floating Origin (мировые float64 координаты точки WebGL (0, 0, 0))
+        this.originSpacePos = { x: 0, y: 0, z: 0 };
 
         /** @type {Array<Object>} Массив PlanetContext */
         this.planets = [];
@@ -40,17 +51,18 @@ export class StarSystem extends Component {
         this.playerController = null;
         this.gridCursor = null;
 
+        this._starGroup = null;
         this._starMesh = null;
         this._starCorona = null;
         this._starLight = null;
-        this._orbitLines = [];
         this._markerContainer = null;
         this._markerEls = new Map();
 
-        this._tmpNewPos = new THREE.Vector3();
-        this._tmpDelta = new THREE.Vector3();
         this._tmpProj = new THREE.Vector3();
         this._tmpSunDir = new THREE.Vector3();
+        this._tmpDir = new THREE.Vector3();
+        this._tmpShift = new THREE.Vector3();
+        this._tmpSpinAxis = new THREE.Vector3(0, 1, 0);
     }
 
     start() {
@@ -59,18 +71,20 @@ export class StarSystem extends Component {
     }
 
     _createStarVisuals() {
-        // Фотосфера звезды
-        const starGeo = new THREE.SphereGeometry(this.starRadius, 40, 28);
+        this._starGroup = new THREE.Group();
+        this.transform.add(this._starGroup);
+
+        // Единичная сфера звезды (масштабируется динамически в Scaled Space)
+        const starGeo = new THREE.SphereGeometry(1.0, 40, 28);
         const starMat = new THREE.MeshBasicMaterial({
-            color: 0xfff3c4,
+            color: 0xfff5d6,
             fog: false
         });
         this._starMesh = new THREE.Mesh(starGeo, starMat);
-        this._starMesh.position.copy(this.starPosition);
-        this.transform.add(this._starMesh);
+        this._starGroup.add(this._starMesh);
 
         // Светящаяся корона звезды
-        const coronaGeo = new THREE.SphereGeometry(this.starRadius * 1.42, 36, 24);
+        const coronaGeo = new THREE.SphereGeometry(1.55, 32, 24);
         const coronaMat = new THREE.ShaderMaterial({
             vertexShader: /* glsl */ `
                 varying vec3 vNormal;
@@ -86,9 +100,9 @@ export class StarSystem extends Component {
                 varying vec3 vNormal;
                 varying vec3 vViewDir;
                 void main() {
-                    float rim = pow(clamp(1.0 - abs(dot(vNormal, vViewDir)), 0.0, 1.0), 2.4);
-                    vec3 col = mix(vec3(1.0, 0.58, 0.14), vec3(1.0, 0.94, 0.72), rim);
-                    gl_FragColor = vec4(col, rim * 0.9);
+                    float rim = pow(clamp(1.0 - abs(dot(vNormal, vViewDir)), 0.0, 1.0), 2.2);
+                    vec3 col = mix(vec3(1.0, 0.55, 0.12), vec3(1.0, 0.96, 0.78), rim);
+                    gl_FragColor = vec4(col, rim * 0.92);
                 }
             `,
             transparent: true,
@@ -98,12 +112,10 @@ export class StarSystem extends Component {
             fog: false
         });
         this._starCorona = new THREE.Mesh(coronaGeo, coronaMat);
-        this._starCorona.position.copy(this.starPosition);
-        this.transform.add(this._starCorona);
+        this._starGroup.add(this._starCorona);
 
-        // Точечный источник света звезды (decay = 0): освещает ВСЕ планеты строго со стороны Helios-Prime
+        // Точечный свет звезды (позиция синхронизируется с визуальной позицией звезды в Scaled Space)
         this._starLight = new THREE.PointLight(0xfff4e0, 1.35, 0, 0);
-        this._starLight.position.copy(this.starPosition);
         this.transform.add(this._starLight);
     }
 
@@ -127,7 +139,7 @@ export class StarSystem extends Component {
                 'transform:translate(-50%,-120%)',
                 'padding:3px 7px',
                 'border-radius:5px',
-                'background:rgba(6,12,24,0.72)',
+                'background:rgba(6,12,24,0.75)',
                 `border:1px solid ${colorHex}`,
                 'color:#e2e8f0',
                 'font-size:11px',
@@ -142,19 +154,35 @@ export class StarSystem extends Component {
         return el;
     }
 
+    _computeOrbitSpacePos(radiusM, angle, inclination, out) {
+        out.x = Math.cos(angle) * radiusM;
+        out.z = Math.sin(angle) * radiusM;
+        out.y = Math.sin(angle) * Math.sin(inclination) * radiusM;
+        return out;
+    }
+
     /**
-     * Создаёт и регистрирует сферическую планету со всей её локальной инфраструктурой.
+     * Создаёт и регистрирует сферическую планету на орбите (orbitRadiusAU в а.е.).
      */
     addPlanet(cfg) {
-        const orbitRadius = cfg.orbitRadius ?? 11000;
+        const orbitRadiusAU = cfg.orbitRadiusAU ?? 50.0;
+        const orbitRadius = orbitRadiusAU * AU_METERS;
         const orbitAngle = cfg.orbitAngle ?? 0;
-        const orbitSpeed = cfg.orbitSpeed ?? 0.00025;
+        const orbitSpeed = cfg.orbitSpeed ?? 0.000004; // Орбитальная угловая скорость вокруг звезды (рад/с)
         const orbitInclination = cfg.orbitInclination ?? 0;
+        const spinSpeed = cfg.spinSpeed ?? 0.0085; // Осевое вращение (~12 мин/сутки при x1)
 
-        const initPos = this._computeOrbitPos(orbitRadius, orbitAngle, orbitInclination, new THREE.Vector3());
+        const spacePos = this._computeOrbitSpacePos(orbitRadius, orbitAngle, orbitInclination, { x: 0, y: 0, z: 0 });
+
+        // Если это первая планета — инициализируем Floating Origin прямо в её центре
+        if (this.planets.length === 0) {
+            this.originSpacePos.x = spacePos.x;
+            this.originSpacePos.y = spacePos.y;
+            this.originSpacePos.z = spacePos.z;
+        }
 
         const planetObj = new GameObject(`Planet_${cfg.id}`);
-        planetObj.transform.position.copy(initPos);
+        planetObj.transform.position.set(0, 0, 0);
 
         const planet = planetObj.addComponent(Planet, {
             planetId: cfg.id,
@@ -164,11 +192,11 @@ export class StarSystem extends Component {
             tempOffsetC: cfg.tempOffsetC,
             atmosphereColor: cfg.atmosphereColor ?? 0x4ca6ff,
             solarMultiplier: cfg.solarMultiplier ?? 1.0,
-            radius: cfg.radius ?? 2000,
-            chunkWorldSize: cfg.chunkWorldSize ?? 32,
-            viewRadius: cfg.viewRadius ?? 380,
-            maxChunksPerFrame: cfg.maxChunksPerFrame ?? 6,
-            heightAmplitude: cfg.heightAmplitude ?? 190.0,
+            radius: cfg.radius ?? 10000,
+            chunkWorldSize: cfg.chunkWorldSize ?? 64,
+            viewRadius: cfg.viewRadius ?? 1400,
+            maxChunksPerFrame: cfg.maxChunksPerFrame ?? 8,
+            heightAmplitude: cfg.heightAmplitude ?? 260.0,
             seaLevel: cfg.seaLevel ?? 0.0,
             craterCount: cfg.craterCount ?? 64,
             gravity: cfg.gravity ?? 32.0,
@@ -176,7 +204,8 @@ export class StarSystem extends Component {
         });
         this.engine.addGameObject(planetObj);
 
-        const sunDir = new THREE.Vector3().subVectors(this.starPosition, initPos).normalize();
+        // Начальное направление на звезду в системе координат планеты
+        const sunDir = new THREE.Vector3(-spacePos.x, -spacePos.y, -spacePos.z).normalize();
         planet.sunDir.copy(sunDir);
 
         let water = null;
@@ -200,7 +229,7 @@ export class StarSystem extends Component {
             grid,
             spawnDir,
             seed: cfg.resourceSeed ?? (cfg.seed + 3500),
-            patchCount: cfg.patchCount ?? 220,
+            patchCount: cfg.patchCount ?? 260,
             renderDistance: 320
         });
         this.engine.addGameObject(resourceFieldObj);
@@ -270,9 +299,6 @@ export class StarSystem extends Component {
         });
         this.engine.addGameObject(drillFxObj);
 
-        // Визуальное орбитальное кольцо вокруг звезды
-        this._createOrbitRing(orbitRadius, orbitInclination, cfg.markerColor ?? '#38bdf8');
-
         const ctx = {
             id: cfg.id,
             name: cfg.name,
@@ -291,41 +317,20 @@ export class StarSystem extends Component {
             inserterSystem,
             droneSystem,
             drillFx,
+            orbitRadiusAU,
             orbitRadius,
             orbitAngle,
             orbitSpeed,
             orbitInclination,
-            sunDir
+            spinAngle: 0,
+            spinSpeed,
+            spacePos,
+            sunDir,
+            isScaledSpace: false
         };
 
         this.planets.push(ctx);
         return ctx;
-    }
-
-    _computeOrbitPos(radius, angle, inclination, out) {
-        const x = Math.cos(angle) * radius;
-        const z = Math.sin(angle) * radius;
-        const y = Math.sin(angle) * Math.sin(inclination) * radius;
-        return out.set(x, y, z);
-    }
-
-    _createOrbitRing(radius, inclination, colorHex) {
-        const segs = 128;
-        const pts = [];
-        for (let i = 0; i < segs; i++) {
-            const ang = (i / segs) * Math.PI * 2;
-            pts.push(this._computeOrbitPos(radius, ang, inclination, new THREE.Vector3()));
-        }
-        const geo = new THREE.BufferGeometry().setFromPoints(pts);
-        const mat = new THREE.LineBasicMaterial({
-            color: new THREE.Color(colorHex),
-            transparent: true,
-            opacity: 0.22,
-            fog: false
-        });
-        const line = new THREE.LineLoop(geo, mat);
-        this.transform.add(line);
-        this._orbitLines.push(line);
     }
 
     bindPlayer({ playerObject, playerBody, playerController, gridCursor }) {
@@ -357,7 +362,7 @@ export class StarSystem extends Component {
         }
 
         if (!silent && this.engine?.console) {
-            this.engine.console.log(`Вход в гравитационное поле планеты: ${ctx.name} (R=${ctx.planet.radius} м)`, 'success');
+            this.engine.console.log(`Вход в гравитационное поле: ${ctx.name} (R=${ctx.planet.radius} м, орбита ${ctx.orbitRadiusAU} а.е.)`, 'success');
         }
     }
 
@@ -372,104 +377,201 @@ export class StarSystem extends Component {
     }
 
     /**
-     * Синхронно сдвигает планету и все её локальные сущности на вектор орбитального смещения.
+     * Возвращает истинную float64 позицию игрока в гелиоцентрической системе (в метрах).
      */
-    _shiftPlanetContext(ctx, delta) {
+    getPlayerSpacePos(out = { x: 0, y: 0, z: 0 }) {
+        const p = this.playerObject?.transform?.position;
+        if (!p) {
+            out.x = this.originSpacePos.x;
+            out.y = this.originSpacePos.y;
+            out.z = this.originSpacePos.z;
+            return out;
+        }
+        out.x = this.originSpacePos.x + p.x;
+        out.y = this.originSpacePos.y + p.y;
+        out.z = this.originSpacePos.z + p.z;
+        return out;
+    }
+
+    /**
+     * Истинное float64 расстояние в метрах от игрока до поверхности указанной планеты.
+     */
+    getDistanceToPlanetSurface(ctx) {
+        const p = this.getPlayerSpacePos();
+        const dx = ctx.spacePos.x - p.x;
+        const dy = ctx.spacePos.y - p.y;
+        const dz = ctx.spacePos.z - p.z;
+        return Math.max(0, Math.sqrt(dx * dx + dy * dy + dz * dz) - ctx.planet.radius);
+    }
+
+    /**
+     * Истинное float64 расстояние в метрах от игрока до поверхности звезды.
+     */
+    getDistanceToStar() {
+        const p = this.getPlayerSpacePos();
+        return Math.max(0, Math.sqrt(p.x * p.x + p.y * p.y + p.z * p.z) - this.starRadius);
+    }
+
+    /**
+     * Преобразует float64 позицию (в метрах) в локальные WebGL-координаты относительно Floating Origin.
+     */
+    spaceToLocal(spacePos, outVec) {
+        return outVec.set(
+            spacePos.x - this.originSpacePos.x,
+            spacePos.y - this.originSpacePos.y,
+            spacePos.z - this.originSpacePos.z
+        );
+    }
+
+    /**
+     * Телепортирует игрока на поверхность указанной планеты с мгновенным переносом Floating Origin.
+     */
+    teleportPlayerToPlanet(ctx) {
+        if (!ctx || !this.playerObject) return;
+
+        // Переносим Floating Origin прямо в центр целевой планеты (WebGL-координаты вокруг игрока = ~0!)
+        this._shiftAllLocalObjects(
+            this.originSpacePos.x - ctx.spacePos.x,
+            this.originSpacePos.y - ctx.spacePos.y,
+            this.originSpacePos.z - ctx.spacePos.z,
+            false
+        );
+        this.originSpacePos.x = ctx.spacePos.x;
+        this.originSpacePos.y = ctx.spacePos.y;
+        this.originSpacePos.z = ctx.spacePos.z;
+
+        // Сбрасываем масштаб целевой планеты на 1:1 и ставим в (0, 0, 0)
+        ctx.isScaledSpace = false;
+        ctx.planetObj.transform.scale.set(1, 1, 1);
+        ctx.planetObj.transform.position.set(0, 0, 0);
+
+        const dir = ctx.spawnDir;
+        const r = ctx.planet.getSurfaceRadiusAt(dir) + 8.0;
+        this.playerObject.transform.position.copy(dir).multiplyScalar(r);
+        if (this.playerBody) {
+            this.playerBody.velocity.set(0, 0, 0);
+            this.playerBody.spaceFlight = false;
+        }
+        this.setActivePlanet(ctx);
+    }
+
+    /**
+     * Сдвигает локальные WebGL-объекты планеты при переносе Floating Origin.
+     */
+    _shiftPlanetLocalEntities(ctx, delta) {
         if (delta.lengthSq() < 1e-12) return;
 
-        ctx.planetObj.transform.position.add(delta);
-
-        // Сдвигаем жилы ресурсов (патчи и 3D-выходы породы/руды)
         if (ctx.resourceField) {
             const rf = ctx.resourceField;
             if (rf.patches) {
-                for (let i = 0; i < rf.patches.length; i++) {
-                    rf.patches[i].center.add(delta);
-                }
+                for (let i = 0; i < rf.patches.length; i++) rf.patches[i].center.add(delta);
             }
             if (rf._rockProps) {
-                for (let i = 0; i < rf._rockProps.length; i++) {
-                    rf._rockProps[i].worldPos.add(delta);
-                }
+                for (let i = 0; i < rf._rockProps.length; i++) rf._rockProps[i].worldPos.add(delta);
             }
             if (rf._crystalProps) {
-                for (let i = 0; i < rf._crystalProps.length; i++) {
-                    rf._crystalProps[i].worldPos.add(delta);
-                }
+                for (let i = 0; i < rf._crystalProps.length; i++) rf._crystalProps[i].worldPos.add(delta);
             }
-            if (!ctx.planet._isFarMode) {
-                rf._dirty = true;
-            }
+            if (!ctx.planet._isFarMode) rf._dirty = true;
         }
 
-        // Сдвигаем постройки и провода ЛЭП
         if (ctx.buildingManager && ctx.buildingManager.buildings.size > 0) {
-            for (const b of ctx.buildingManager.buildings.values()) {
-                b.worldPos.add(delta);
-            }
+            for (const b of ctx.buildingManager.buildings.values()) b.worldPos.add(delta);
             ctx.buildingManager._dirty = true;
-            if (ctx.powerGrid) {
-                ctx.powerGrid._topologyDirty = true;
-            }
+            if (ctx.powerGrid) ctx.powerGrid._topologyDirty = true;
         }
 
-        // Сдвигаем сплайновые конвейеры этой планеты
         if (ctx.splineConveyorSystem) {
             ctx.splineConveyorSystem.shiftBy(delta);
         }
 
-        // Сдвигаем дроны этой планеты
-        if (ctx.droneSystem && ctx.droneSystem.drones) {
+        if (ctx.droneSystem?.drones) {
             for (let i = 0; i < ctx.droneSystem.drones.length; i++) {
                 const d = ctx.droneSystem.drones[i];
                 if (d.pos) d.pos.add(delta);
             }
         }
+    }
 
-        // Если игрок находится в гравитации этой планеты (и не в дальнем космосе), переносим игрока вместе с планетой
-        if (this.activePlanet === ctx && this.playerObject) {
-            const alt = this.playerObject.transform.position.distanceTo(ctx.planetObj.transform.position) - ctx.planet.radius;
-            if (alt < 1200) {
-                this.playerObject.transform.position.add(delta);
+    _shiftAllLocalObjects(dx, dy, dz, shiftPlayer = true) {
+        this._tmpShift.set(dx, dy, dz);
+        if (shiftPlayer && this.playerObject) {
+            this.playerObject.transform.position.add(this._tmpShift);
+        }
+        for (let i = 0; i < this.planets.length; i++) {
+            const ctx = this.planets[i];
+            if (!ctx.isScaledSpace) {
+                ctx.planetObj.transform.position.add(this._tmpShift);
+                this._shiftPlanetLocalEntities(ctx, this._tmpShift);
             }
         }
+    }
+
+    _recenterFloatingOriginIfNeeded() {
+        if (!this.playerObject) return;
+        const p = this.playerObject.transform.position;
+        if (p.lengthSq() < FLOATING_ORIGIN_LIMIT * FLOATING_ORIGIN_LIMIT) return;
+
+        const sx = p.x;
+        const sy = p.y;
+        const sz = p.z;
+        this.originSpacePos.x += sx;
+        this.originSpacePos.y += sy;
+        this.originSpacePos.z += sz;
+        this._shiftAllLocalObjects(-sx, -sy, -sz, true);
     }
 
     update(deltaTime) {
         const dt = Math.min(deltaTime, 0.05);
         const simPaused = this.simClock && this.simClock.isPaused;
         const simScale = this.simClock ? this.simClock.timeScale : 1.0;
+        const stepDt = simPaused ? 0 : dt * simScale;
 
-        // 1. Орбитальное движение планет вокруг звезды
-        if (!simPaused) {
-            const orbitDt = dt * simScale;
-            for (let i = 0; i < this.planets.length; i++) {
-                const ctx = this.planets[i];
-                if (ctx.orbitSpeed === 0) continue;
+        // 1. Орбитальное движение (float64) и осевое вращение всех планет
+        for (let i = 0; i < this.planets.length; i++) {
+            const ctx = this.planets[i];
+            if (stepDt > 0) {
+                const oldX = ctx.spacePos.x;
+                const oldY = ctx.spacePos.y;
+                const oldZ = ctx.spacePos.z;
 
-                ctx.orbitAngle += ctx.orbitSpeed * orbitDt;
-                this._computeOrbitPos(ctx.orbitRadius, ctx.orbitAngle, ctx.orbitInclination, this._tmpNewPos);
-                this._tmpDelta.subVectors(this._tmpNewPos, ctx.planetObj.transform.position);
-                this._shiftPlanetContext(ctx, this._tmpDelta);
+                ctx.orbitAngle += ctx.orbitSpeed * stepDt;
+                ctx.spinAngle = (ctx.spinAngle + ctx.spinSpeed * stepDt) % (Math.PI * 2);
+                this._computeOrbitSpacePos(ctx.orbitRadius, ctx.orbitAngle, ctx.orbitInclination, ctx.spacePos);
 
-                // Обновляем направление на звезду для атмосферы, энергосети и воды этой планеты
-                ctx.sunDir.subVectors(this.starPosition, ctx.planetObj.transform.position).normalize();
-                if (ctx.planet?.sunDir) ctx.planet.sunDir.copy(ctx.sunDir);
-                if (ctx.powerGrid) ctx.powerGrid.sunDir.copy(ctx.sunDir);
-                if (ctx.water) ctx.water.sunDir.copy(ctx.sunDir);
+                // Если игрок находится в гравитации этой планеты — переносим Floating Origin вместе с её орбитой!
+                // Тогда активная планета остаётся неподвижной в локальном WebGL-пространстве (0 сдвигов, 0 дрожания!).
+                if (this.activePlanet === ctx && this.playerObject) {
+                    const alt = this.getDistanceToPlanetSurface(ctx);
+                    if (alt < 25000) {
+                        this.originSpacePos.x += (ctx.spacePos.x - oldX);
+                        this.originSpacePos.y += (ctx.spacePos.y - oldY);
+                        this.originSpacePos.z += (ctx.spacePos.z - oldZ);
+                    }
+                }
             }
+
+            // Вычисляем направление на звезду с учётом осевого вращения планеты (реальная смена дня и ночи!)
+            ctx.sunDir.set(-ctx.spacePos.x, -ctx.spacePos.y, -ctx.spacePos.z).normalize();
+            ctx.sunDir.applyAxisAngle(this._tmpSpinAxis, -ctx.spinAngle);
+
+            if (ctx.planet?.sunDir) ctx.planet.sunDir.copy(ctx.sunDir);
+            if (ctx.powerGrid) ctx.powerGrid.sunDir.copy(ctx.sunDir);
+            if (ctx.water) ctx.water.sunDir.copy(ctx.sunDir);
         }
 
-        // 2. Автоматическая смена активной планеты по ближайшей поверхности (с гистерезисом 160 м)
+        // 2. Перецентрирование Floating Origin при дальнем полёте в космосе
+        this._recenterFloatingOriginIfNeeded();
+
+        // 3. Автоматическая смена активной планеты по ближайшей поверхности (float64)
         if (this.playerObject && this.planets.length > 0) {
-            const pPos = this.playerObject.transform.position;
             let bestCtx = this.activePlanet ?? this.planets[0];
-            let bestAlt = pPos.distanceTo(bestCtx.planetObj.transform.position) - bestCtx.planet.radius;
+            let bestAlt = this.getDistanceToPlanetSurface(bestCtx);
 
             for (let i = 0; i < this.planets.length; i++) {
                 const ctx = this.planets[i];
-                const alt = pPos.distanceTo(ctx.planetObj.transform.position) - ctx.planet.radius;
-                if (alt < bestAlt - 160.0) {
+                const alt = this.getDistanceToPlanetSurface(ctx);
+                if (alt < bestAlt - 500.0) {
                     bestAlt = alt;
                     bestCtx = ctx;
                 }
@@ -480,22 +582,94 @@ export class StarSystem extends Component {
             }
         }
 
-        // 3. Направленный теневой свет (DirectionalLight) активной планеты — плавно затухает в космосе,
-        // чтобы не подсвечивать соседние планеты с неправильного угла (их освещает PointLight звезды)
-        if (this.sunLight && this.activePlanet && this.playerObject) {
-            const pCenter = this.activePlanet.planetObj.transform.position;
-            const pos = this.playerObject.transform.position;
-            const alt = pos.distanceTo(pCenter) - this.activePlanet.planet.radius;
-            const surfaceFade = 1.0 - THREE.MathUtils.smoothstep(alt, 220.0, 900.0);
+        const activeSpin = this.activePlanet ? this.activePlanet.spinAngle : 0;
+        const playerSpace = this.getPlayerSpacePos();
+        const camPos = this.engine?.renderer?.camera?.position;
 
-            this._tmpSunDir.subVectors(this.starPosition, pCenter).normalize();
-            this.sunLight.intensity = 0.85 * surfaceFade;
+        // 4. Вращение звёздного неба синхронно с осевым вращением активной планеты
+        if (this.starFieldMesh && camPos) {
+            this.starFieldMesh.position.copy(camPos);
+            this.starFieldMesh.rotation.y = -activeSpin;
+        }
+
+        // 5. Обновление визуальных позиций планет (1:1 вблизи / Scaled Space вдали)
+        for (let i = 0; i < this.planets.length; i++) {
+            const ctx = this.planets[i];
+            const rx = ctx.spacePos.x - this.originSpacePos.x;
+            const ry = ctx.spacePos.y - this.originSpacePos.y;
+            const rz = ctx.spacePos.z - this.originSpacePos.z;
+            const dist = Math.sqrt(rx * rx + ry * ry + rz * rz);
+
+            if (dist <= SCALED_PLANET_THRESHOLD) {
+                // Реальный масштаб 1:1
+                if (ctx.isScaledSpace) {
+                    ctx.isScaledSpace = false;
+                    ctx.planetObj.transform.scale.set(1, 1, 1);
+                    if (ctx.planet._farMesh) ctx.planet._farMesh.rotation.y = 0;
+                }
+                const oldPos = ctx.planetObj.transform.position;
+                this._tmpShift.set(rx - oldPos.x, ry - oldPos.y, rz - oldPos.z);
+                if (this._tmpShift.lengthSq() > 1e-6) {
+                    ctx.planetObj.transform.position.set(rx, ry, rz);
+                    this._shiftPlanetLocalEntities(ctx, this._tmpShift);
+                }
+            } else {
+                // Scaled Space: проецируем далёкую планету на оболочку 165 км в точном направлении (с учётом вращения неба!)
+                ctx.isScaledSpace = true;
+                this._tmpDir.set(rx / dist, ry / dist, rz / dist);
+                this._tmpDir.applyAxisAngle(this._tmpSpinAxis, -activeSpin);
+
+                const basePos = camPos ?? this.playerObject?.transform?.position;
+                if (basePos) {
+                    ctx.planetObj.transform.position
+                        .copy(basePos)
+                        .addScaledVector(this._tmpDir, SCALED_PLANET_SHELL);
+                } else {
+                    ctx.planetObj.transform.position.copy(this._tmpDir).multiplyScalar(SCALED_PLANET_SHELL);
+                }
+
+                // Сохраняем физический угловой размер (с минимальным видимым диском, чтобы планета была видна за 10 а.е.)
+                const visualScale = Math.max(0.08, SCALED_PLANET_SHELL / dist);
+                ctx.planetObj.transform.scale.setScalar(visualScale);
+                if (ctx.planet._farMesh) {
+                    ctx.planet._farMesh.rotation.y = ctx.spinAngle;
+                }
+            }
+        }
+
+        // 6. Визуальная позиция гигантской звезды Helios-Prime (Scaled Space на 215 км)
+        const sdx = this.starSpacePos.x - playerSpace.x;
+        const sdy = this.starSpacePos.y - playerSpace.y;
+        const sdz = this.starSpacePos.z - playerSpace.z;
+        const starDist = Math.max(this.starRadius * 1.1, Math.sqrt(sdx * sdx + sdy * sdy + sdz * sdz));
+        this._tmpSunDir.set(sdx / starDist, sdy / starDist, sdz / starDist);
+        this._tmpSunDir.applyAxisAngle(this._tmpSpinAxis, -activeSpin);
+
+        if (this._starGroup && camPos) {
+            this._starGroup.position.copy(camPos).addScaledVector(this._tmpSunDir, SCALED_STAR_SHELL);
+            // Точный угловой размер звезды (на 50 а.е. радиус 2.6 млн м -> ~4 470 м на оболочке 215 км = ~2.4° на небе!)
+            const visualStarR = Math.max(2200, (this.starRadius / starDist) * SCALED_STAR_SHELL);
+            this._starGroup.scale.setScalar(visualStarR);
+        }
+        if (this._starLight && camPos) {
+            this._starLight.position.copy(camPos).addScaledVector(this._tmpSunDir, SCALED_STAR_SHELL);
+        }
+
+        // 7. Теневой DirectionalLight для поверхности активной планеты (восходит и заходит вместе со звездой!)
+        if (this.sunLight && this.activePlanet && this.playerObject) {
+            const alt = this.getDistanceToPlanetSurface(this.activePlanet);
+            const surfaceFade = 1.0 - THREE.MathUtils.smoothstep(alt, 400.0, 2200.0);
+            const pos = this.playerObject.transform.position;
+            const upDot = this._tmpDir.subVectors(pos, this.activePlanet.planetObj.transform.position).normalize().dot(this._tmpSunDir);
+            const dayFade = THREE.MathUtils.smoothstep(upDot, -0.15, 0.15);
+
+            this.sunLight.intensity = 0.95 * surfaceFade * dayFade;
             this.sunLight.target.position.copy(pos);
             this.sunLight.position.copy(pos).addScaledVector(this._tmpSunDir, 240);
             this.sunLight.target.updateMatrixWorld();
         }
 
-        // 4. Экранные 3D-маркеры планет и звезды
+        // 8. Экранные 3D-маркеры планет и звезды (гибридная шкала м / км / а.е.)
         this._updateSpaceMarkers();
     }
 
@@ -505,24 +679,21 @@ export class StarSystem extends Component {
 
         const w = window.innerWidth;
         const h = window.innerHeight;
-        const camPos = camera.position;
 
-        // Маркеры планет
         for (let i = 0; i < this.planets.length; i++) {
             const ctx = this.planets[i];
             const el = this._ensureMarkerEl(ctx.id, ctx.name, ctx.markerColor);
             if (!el) continue;
 
-            const pPos = ctx.planetObj.transform.position;
-            const distToSurface = Math.max(0, camPos.distanceTo(pPos) - ctx.planet.radius);
+            const distToSurface = this.getDistanceToPlanetSurface(ctx);
 
-            // Скрываем маркер, если мы уже на этой планете (ниже 600 м)
-            if (ctx === this.activePlanet && distToSurface < 600) {
+            // Скрываем маркер текущей планеты, когда находимся на её поверхности
+            if (ctx === this.activePlanet && distToSurface < 1200) {
                 el.style.display = 'none';
                 continue;
             }
 
-            this._tmpProj.copy(pPos).project(camera);
+            this._tmpProj.copy(ctx.planetObj.transform.position).project(camera);
             if (this._tmpProj.z > 1.0) {
                 el.style.display = 'none';
                 continue;
@@ -535,25 +706,21 @@ export class StarSystem extends Component {
                 continue;
             }
 
-            const distStr = distToSurface >= 1000
-                ? `${(distToSurface / 1000).toFixed(1)} км`
-                : `${Math.round(distToSurface)} м`;
-            el.textContent = `● ${ctx.name} • ${distStr}`;
+            el.textContent = `● ${ctx.name} • ${formatDistance(distToSurface)}`;
             el.style.left = `${sx}px`;
             el.style.top = `${sy}px`;
             el.style.display = 'block';
         }
 
-        // Маркер звезды
         const starEl = this._ensureMarkerEl('star_helios', this.starName, '#fbbf24');
-        if (starEl) {
-            const distStar = Math.max(0, camPos.distanceTo(this.starPosition) - this.starRadius);
-            this._tmpProj.copy(this.starPosition).project(camera);
+        if (starEl && this._starGroup) {
+            const distStar = this.getDistanceToStar();
+            this._tmpProj.copy(this._starGroup.position).project(camera);
             if (this._tmpProj.z <= 1.0) {
                 const sx = (this._tmpProj.x * 0.5 + 0.5) * w;
                 const sy = (-this._tmpProj.y * 0.5 + 0.5) * h;
                 if (sx >= 0 && sx <= w && sy >= 0 && sy <= h) {
-                    starEl.textContent = `☀ ${this.starName} • ${(distStar / 1000).toFixed(1)} км`;
+                    starEl.textContent = `☀ ${this.starName} • ${formatDistance(distStar)}`;
                     starEl.style.left = `${sx}px`;
                     starEl.style.top = `${sy}px`;
                     starEl.style.display = 'block';

@@ -713,11 +713,13 @@ export class SplineConveyorSystem extends Component {
 
         for (let i = 0; i < this.splines.length; i++) {
             const s = this.splines[i];
-            if (s.items.length === 0) continue;
-
             const midPt = s.samples[Math.floor(s.samples.length * 0.5)].pos;
-            if (midPt.distanceToSquared(camPos) > maxDistSq) continue;
-            if (!isAboveHorizon(midPt, planetPos, this._tmpCamDir, horizonCos)) continue;
+            const visible = midPt.distanceToSquared(camPos) <= maxDistSq
+                && isAboveHorizon(midPt, planetPos, this._tmpCamDir, horizonCos);
+
+            // Выгружаем/скрываем сам 3D-меш сплайна за дальностью отрисовки и за горизонтом
+            s.group.visible = visible;
+            if (!visible || s.items.length === 0) continue;
 
             for (let k = 0; k < s.items.length; k++) {
                 if (count >= MAX_RENDERED_ITEMS) break;

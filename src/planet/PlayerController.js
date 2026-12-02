@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { Component } from '../../kernel/lumina/index.js';
 import { SphericalBody } from './SphericalBody.js';
 import { directionToLatLon } from '../math/SphereMath.js';
+import { formatDistance } from '../space/SpaceScale.js';
 
 export class PlayerController extends Component {
     /**
@@ -238,8 +239,7 @@ export class PlayerController extends Component {
         const modeTag = this.body.spaceFlight ? ' | [КОСМОС-РАНЕЦ: F]' : '';
 
         if (alt > 350) {
-            const altStr = alt >= 1000 ? `${(alt / 1000).toFixed(2)} км` : `${Math.round(alt)} м`;
-            this.debugEl.textContent = `Планета: ${pName} | Орбита: ${altStr}${modeTag}`;
+            this.debugEl.textContent = `Планета: ${pName} | Орбита: ${formatDistance(alt)}${modeTag}`;
             return;
         }
 
