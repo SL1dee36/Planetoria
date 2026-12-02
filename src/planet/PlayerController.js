@@ -201,6 +201,7 @@ export class PlayerController extends Component {
         if (input.isKeyDown('Space') && this.body.isGrounded) {
             this.body.velocity.addScaledVector(up, this.jumpSpeed);
             this.body.isGrounded = false;
+            this.body._justJumped = true;
         }
 
         // 4. Камера от первого лица

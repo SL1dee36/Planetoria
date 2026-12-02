@@ -30,21 +30,21 @@ export class SphericalGrid {
 
     /**
      * Упаковывает координаты ячейки в уникальное целое число (без строковых аллокаций).
-     * Поддерживает gridSize до 4096 (3 бит faceId + 12 бит u + 12 бит v = 27 бит).
+     * Поддерживает gridSize до 16384 (3 бит faceId + 14 бит u + 14 бит v = 31 бит).
      */
     packCellId(faceId, u, v) {
-        return (faceId << 24) | (u << 12) | v;
+        return faceId * 268435456 + u * 16384 + v;
     }
 
     /**
      * Распаковывает числовой cellId обратно в { faceId, u, v }.
      */
     unpackCellId(cellId) {
-        return {
-            faceId: (cellId >>> 24) & 0x7,
-            u: (cellId >>> 12) & 0xfff,
-            v: cellId & 0xfff
-        };
+        const faceId = Math.floor(cellId / 268435456);
+        const rem = cellId - faceId * 268435456;
+        const u = Math.floor(rem / 16384);
+        const v = rem - u * 16384;
+        return { faceId, u, v };
     }
 
     /**

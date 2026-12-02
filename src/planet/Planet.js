@@ -7,12 +7,24 @@ import * as THREE from 'three';
 import { Component } from '../../kernel/lumina/index.js';
 import { PlanetGenerator } from './PlanetGenerator.js';
 import { buildMarchingCubesChunk } from '../math/MarchingCubes.js';
-import { createTerrainDetailTexture, createTerrainCliffTexture } from '../factory/ProceduralTextures.js';
+import {
+    createTerrainDetailTexture,
+    createTerrainSandTexture,
+    createTerrainCliffTexture,
+    createTerrainSnowTexture,
+    createTerrainBasaltTexture
+} from '../factory/ProceduralTextures.js';
 
+// 8 плавных уровней LOD для 3D Marching Cubes (chunkWorldSize = 64 м, viewRadius = 1400 м)
 const LOD_CONFIGS = [
-    { cellsPerAxis: 16, maxDistance: 135 }, // LOD 0: высокая детализация вблизи (шаг 2.0 м)
-    { cellsPerAxis: 8,  maxDistance: 250 }, // LOD 1: средняя детализация (шаг 4.0 м)
-    { cellsPerAxis: 4,  maxDistance: Infinity } // LOD 2: дальний горизонт (шаг 8.0 м)
+    { cellsPerAxis: 32, maxDistance: 95 },      // LOD 0: ультра-детализация (шаг 2.0 м)
+    { cellsPerAxis: 24, maxDistance: 165 },     // LOD 1: высокая детализация (шаг 2.67 м)
+    { cellsPerAxis: 16, maxDistance: 270 },     // LOD 2: ближний план (шаг 4.0 м)
+    { cellsPerAxis: 12, maxDistance: 410 },     // LOD 3: средний план (шаг 5.33 м)
+    { cellsPerAxis: 8,  maxDistance: 600 },     // LOD 4: средне-дальний (шаг 8.0 м)
+    { cellsPerAxis: 6,  maxDistance: 840 },     // LOD 5: дальний (шаг 10.67 м)
+    { cellsPerAxis: 4,  maxDistance: 1120 },    // LOD 6: очень дальний (шаг 16.0 м)
+    { cellsPerAxis: 2,  maxDistance: Infinity } // LOD 7: переход к гибридному горизонту (шаг 32.0 м)
 ];
 
 export class Planet extends Component {
@@ -29,7 +41,7 @@ export class Planet extends Component {
         this.solarMultiplier = options.solarMultiplier ?? 1.0;
         this.sunDir = new THREE.Vector3(0.65, 0.55, 0.52).normalize();
 
-        this.radius = options.radius ?? 2000;
+        this.radius = options.radius ?? 10000;
         this.gravity = options.gravity ?? 32.0;
         this.seed = options.seed ?? 4201;
 
@@ -37,7 +49,7 @@ export class Planet extends Component {
             seed: this.seed,
             radius: this.radius,
             seaLevel: options.seaLevel ?? 0.0,
-            maxAmplitude: options.heightAmplitude ?? 190.0,
+            maxAmplitude: options.heightAmplitude ?? 260.0,
             craterCount: options.craterCount ?? 64,
             preset: this.preset,
             hasWater: options.hasWater,
@@ -45,9 +57,10 @@ export class Planet extends Component {
         });
         this.heightAmplitude = this.generator.maxAmplitude;
 
-        this.chunkWorldSize = options.chunkWorldSize ?? 32;
-        this.viewRadius = options.viewRadius ?? 380;
-        this.maxChunksPerFrame = options.maxChunksPerFrame ?? 6;
+        this.chunkWorldSize = options.chunkWorldSize ?? 64;
+        this.viewRadius = options.viewRadius ?? 1400;
+        this.lodDistanceScale = options.lodDistanceScale ?? 1.0;
+        this.maxChunksPerFrame = options.maxChunksPerFrame ?? 8;
 
         this.resourceField = options.resourceField ?? null;
         this.chunksGroup = new THREE.Group();
@@ -72,7 +85,12 @@ export class Planet extends Component {
         this.transform.add(this.chunksGroup);
 
         const detailTex = createTerrainDetailTexture();
+        const sandTex = createTerrainSandTexture();
         const cliffTex = createTerrainCliffTexture();
+        const snowTex = createTerrainSnowTexture();
+        const basaltTex = createTerrainBasaltTexture();
+        const seaRadius = this.radius + this.generator.seaLevel;
+        const presetMode = this.preset === 'volcanic' ? 1.0 : (this.preset === 'cryo' ? 2.0 : 0.0);
 
         this.material = new THREE.MeshStandardMaterial({
             vertexColors: true,
@@ -80,11 +98,16 @@ export class Planet extends Component {
             metalness: 0.05
         });
 
-        // Трипланарное текстурирование по мировым координатам + авто-скалы на крутых склонах
+        // 5-слойное трипланарное текстурирование (трава/почва, песок, слоистые скалы, снег/лёд, базальт)
         this.material.onBeforeCompile = (shader) => {
             shader.uniforms.uDetailMap = { value: detailTex };
+            shader.uniforms.uSandMap = { value: sandTex };
             shader.uniforms.uCliffMap = { value: cliffTex };
+            shader.uniforms.uSnowMap = { value: snowTex };
+            shader.uniforms.uBasaltMap = { value: basaltTex };
             shader.uniforms.uPlanetCenter = { value: this.transform.position };
+            shader.uniforms.uSeaRadius = { value: seaRadius };
+            shader.uniforms.uPresetMode = { value: presetMode };
 
             shader.vertexShader = shader.vertexShader
                 .replace(
@@ -106,8 +129,13 @@ export class Planet extends Component {
                     '#include <common>',
                     `#include <common>
                     uniform sampler2D uDetailMap;
+                    uniform sampler2D uSandMap;
                     uniform sampler2D uCliffMap;
+                    uniform sampler2D uSnowMap;
+                    uniform sampler2D uBasaltMap;
                     uniform vec3 uPlanetCenter;
+                    uniform float uSeaRadius;
+                    uniform float uPresetMode;
                     varying vec3 vTriWorldPos;
                     varying vec3 vTriWorldNormal;
 
@@ -125,12 +153,53 @@ export class Planet extends Component {
                     vec3 triBlend = pow(abs(triN), vec3(4.0));
                     triBlend /= (triBlend.x + triBlend.y + triBlend.z + 1e-5);
                     vec3 localTriPos = vTriWorldPos - uPlanetCenter;
-                    vec3 detailSample = sampleTriplanar(uDetailMap, localTriPos, triBlend, 0.09);
-                    vec3 cliffSample = sampleTriplanar(uCliffMap, localTriPos, triBlend, 0.06);
-                    vec3 radialUp = normalize(localTriPos);
-                    float slopeFactor = smoothstep(0.14, 0.34, 1.0 - max(0.0, dot(triN, radialUp)));
-                    vec3 rockCol = vec3(0.40, 0.38, 0.39) * cliffSample;
-                    diffuseColor.rgb = mix(diffuseColor.rgb * detailSample, rockCol, slopeFactor * 0.85);`
+                    float radialLen = length(localTriPos);
+                    vec3 radialUp = localTriPos / max(1.0, radialLen);
+                    float alt = radialLen - uSeaRadius;
+                    float absLat = abs(radialUp.y);
+
+                    // 5 трипланарных слоёв (разные масштабы для исключения тайлинга)
+                    vec3 grassSample  = sampleTriplanar(uDetailMap, localTriPos, triBlend, 0.085);
+                    vec3 sandSample   = sampleTriplanar(uSandMap,   localTriPos, triBlend, 0.065);
+                    vec3 cliffSample  = sampleTriplanar(uCliffMap,  localTriPos, triBlend, 0.048);
+                    vec3 snowSample   = sampleTriplanar(uSnowMap,   localTriPos, triBlend, 0.055);
+                    vec3 basaltSample = sampleTriplanar(uBasaltMap, localTriPos, triBlend, 0.052);
+
+                    float slopeFactor = smoothstep(0.11, 0.30, 1.0 - max(0.0, dot(triN, radialUp)));
+
+                    // Маски смешивания слоёв по высоте, широте и пресету планеты
+                    vec3 surfaceTex = grassSample;
+                    if (uPresetMode > 1.5) {
+                        // Криопланета: снег/лёд + базальтовые утёсы на склонах
+                        surfaceTex = mix(snowSample, basaltSample, smoothstep(55.0, 110.0, alt) * 0.45);
+                        surfaceTex = mix(surfaceTex, cliffSample, slopeFactor * 0.85);
+                    } else if (uPresetMode > 0.5) {
+                        // Вулканическая планета: песок/пепел + базальт на возвышенностях и склонах
+                        surfaceTex = mix(sandSample, basaltSample, smoothstep(12.0, 48.0, alt));
+                        surfaceTex = mix(surfaceTex, cliffSample * 0.85, slopeFactor * 0.88);
+                    } else {
+                        // Землеподобная планета: песок (берег/дно) -> трава/почва -> снег (полюса/пики) + слоистые скалы/базальт
+                        float shoreMask = 1.0 - smoothstep(-10.0, 4.5, alt);
+                        float deepSeaMask = 1.0 - smoothstep(-45.0, -14.0, alt);
+                        float snowMask = max(smoothstep(0.76, 0.90, absLat), smoothstep(75.0, 130.0, alt));
+
+                        surfaceTex = mix(grassSample, sandSample, shoreMask * 0.85);
+                        surfaceTex = mix(surfaceTex, basaltSample, deepSeaMask * 0.75);
+                        surfaceTex = mix(surfaceTex, snowSample, snowMask * 0.92);
+
+                        // Крутые склоны: слоистые скалы внизу, тёмный базальт высоко в горах
+                        vec3 cliffBlend = mix(cliffSample, basaltSample, smoothstep(65.0, 135.0, alt) * 0.65);
+                        vec3 rockCol = vec3(0.42, 0.40, 0.41) * cliffBlend;
+                        diffuseColor.rgb = mix(diffuseColor.rgb * surfaceTex, rockCol, slopeFactor * 0.88);
+                        // Микро-контраст рельефа (убирает эффект "пластилина")
+                        float microRelief = dot(surfaceTex, vec3(0.333)) - 0.72;
+                        diffuseColor.rgb *= (1.0 + microRelief * 0.32);
+                    }
+                    if (uPresetMode > 0.5) {
+                        diffuseColor.rgb *= surfaceTex;
+                        float microRelief = dot(surfaceTex, vec3(0.333)) - 0.72;
+                        diffuseColor.rgb *= (1.0 + microRelief * 0.30);
+                    }`
                 );
         };
 
@@ -150,7 +219,9 @@ export class Planet extends Component {
     }
 
     _buildFarOrbitalMesh() {
-        const farGeo = new THREE.IcosahedronGeometry(this.radius, 5);
+        // Высокодетализированный сферический меш планеты: служит и видом из космоса,
+        // и бесшовным гибридным горизонтом за пределами viewRadius Marching Cubes
+        const farGeo = new THREE.IcosahedronGeometry(this.radius, 6);
         const pos = farGeo.attributes.position;
         const colors = new Float32Array(pos.count * 3);
         const tmpColor = new Float32Array(3);
@@ -159,38 +230,28 @@ export class Planet extends Component {
         for (let i = 0; i < pos.count; i++) {
             dir.set(pos.getX(i), pos.getY(i), pos.getZ(i)).normalize();
             const d = this.generator.sampleTerrain(dir.x, dir.y, dir.z);
-            const h = d.isWater ? this.generator.seaLevel : d.height;
+            const h = d.isWater ? (d.height - 2.4) : (d.height - 2.4);
             const r = this.radius + h;
             pos.setXYZ(i, dir.x * r, dir.y * r, dir.z * r);
 
-            if (d.isWater) {
-                const oceanT = THREE.MathUtils.clamp(d.waterDepth / 65.0, 0, 1);
-                if (this.preset === 'cryo') {
-                    colors[i * 3]     = THREE.MathUtils.lerp(0.12, 0.04, oceanT);
-                    colors[i * 3 + 1] = THREE.MathUtils.lerp(0.32, 0.14, oceanT);
-                    colors[i * 3 + 2] = THREE.MathUtils.lerp(0.56, 0.34, oceanT);
-                } else {
-                    colors[i * 3]     = THREE.MathUtils.lerp(0.08, 0.02, oceanT);
-                    colors[i * 3 + 1] = THREE.MathUtils.lerp(0.36, 0.12, oceanT);
-                    colors[i * 3 + 2] = THREE.MathUtils.lerp(0.54, 0.28, oceanT);
-                }
-            } else {
-                this.generator.sampleBiomeColor(dir.x, dir.y, dir.z, tmpColor, 0);
-                colors[i * 3]     = tmpColor[0];
-                colors[i * 3 + 1] = tmpColor[1];
-                colors[i * 3 + 2] = tmpColor[2];
-            }
+            this.generator.sampleBiomeColor(dir.x, dir.y, dir.z, tmpColor, 0);
+            colors[i * 3]     = tmpColor[0];
+            colors[i * 3 + 1] = tmpColor[1];
+            colors[i * 3 + 2] = tmpColor[2];
         }
         farGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
         farGeo.computeVertexNormals();
 
         const farMat = new THREE.MeshStandardMaterial({
             vertexColors: true,
-            roughness: 0.88,
-            metalness: 0.04
+            roughness: 0.9,
+            metalness: 0.04,
+            polygonOffset: true,
+            polygonOffsetFactor: 4,
+            polygonOffsetUnits: 6
         });
         this._farMesh = new THREE.Mesh(farGeo, farMat);
-        this._farMesh.visible = false;
+        this._farMesh.visible = true;
         this.transform.add(this._farMesh);
 
         // Атмосферная оболочка: небо + дымка горизонта с поверхности И сияющее гало из космоса
@@ -277,7 +338,7 @@ export class Planet extends Component {
         const camDist = this._camLocalPos.length();
         this._camDir.copy(this._camLocalPos).normalize();
 
-        // Дальний орбитальный LOD: если камера далеко в космосе, отключаем Marching Cubes и показываем орбитальную сферу
+        // Дальний орбитальный LOD: на поверхности рендерим только Marching Cubes, а в космосе — орбитальную сферу
         const farThreshold = this.radius + this.viewRadius * 1.45;
         const shouldBeFar = camDist > farThreshold;
         if (this._farMesh) {
@@ -396,8 +457,9 @@ export class Planet extends Component {
 
                     const dist = Math.sqrt(distToCamSq);
                     let targetLod = LOD_CONFIGS.length - 1;
+                    const lodScale = Math.max(0.1, this.lodDistanceScale);
                     for (let l = 0; l < LOD_CONFIGS.length; l++) {
-                        if (dist <= LOD_CONFIGS[l].maxDistance) {
+                        if (dist <= LOD_CONFIGS[l].maxDistance * lodScale) {
                             targetLod = l;
                             break;
                         }

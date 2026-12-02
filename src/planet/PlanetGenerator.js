@@ -12,15 +12,16 @@ export class PlanetGenerator {
      */
     constructor(options = {}) {
         this.seed = options.seed ?? 4201;
-        this.radius = options.radius ?? 2000;
+        this.radius = options.radius ?? 10000;
         this.seaLevel = options.seaLevel ?? 0.0; // Базовый уровень мирового океана
-        this.maxAmplitude = options.maxAmplitude ?? 190.0; // Глубокие океаны (-140..-155 м) и высокие горы (+115 м)
+        this.maxAmplitude = options.maxAmplitude ?? 260.0; // Глубокие океаны (-165 м) и высокие горные пики (+230 м)
         this.preset = options.preset ?? 'temperate'; // 'temperate' | 'volcanic' | 'cryo'
         this.hasWater = options.hasWater ?? (this.preset !== 'volcanic');
         this.tempOffsetC = options.tempOffsetC ?? (this.preset === 'volcanic' ? 42.0 : (this.preset === 'cryo' ? -45.0 : 0.0));
 
         // Независимые слои 3D-шума с разными сидами
         this.continentNoise = new Noise3D(this.seed);
+        this.mountainRegionNoise = new Noise3D(this.seed + 53);
         this.mountainNoise = new Noise3D(this.seed + 101);
         this.riftNoise = new Noise3D(this.seed + 211);
         this.riverNoise = new Noise3D(this.seed + 307);
@@ -93,56 +94,101 @@ export class PlanetGenerator {
      * для единичного направления (dx, dy, dz) от центра планеты.
      */
     sampleTerrain(dx, dy, dz) {
-        // 1. Континенты и глубокие океанические/морские впадины
-        const contRaw = this.continentNoise.fbm(dx * 2.1, dy * 2.1, dz * 2.1, 4, 2.0, 0.5);
-        const continent = contRaw + 0.06;
-        // Асимметричная кривая: пологий прибрежный шельф, крутой континентальный склон
-        // и глубоководные океанские впадины до -135..-155 м в самых глубоких точках
+        // Масштабный коэффициент частот рельефа относительно радиуса планеты (R=10000 -> 4.0x),
+        // чтобы холмы, горы, реки и каньоны сохраняли живой 3D-масштаб в метрах,
+        // а континенты и климатические пояса оставались глобальными по сфере.
+        const geoScale = Math.max(1.0, this.radius / 2500.0);
+
+        // 1. Глобальные континенты и глубокие океанические котловины
+        const contRaw = this.continentNoise.fbm(dx * 3.2, dy * 3.2, dz * 3.2, 4, 2.0, 0.5);
+        const continent = contRaw + 0.08;
+
         let height;
         if (continent < 0) {
             const cNeg = -continent;
-            // Шельф (плавный заход у берега) + глубокая океаническая котловина
-            const shelf = Math.pow(cNeg, 1.05) * 60.0;
+            // Пологий прибрежный шельф + глубокий континентальный склон до -145..-170 м
+            const shelf = Math.pow(cNeg, 1.05) * 62.0;
             const abyssMask = this._smoothstep(0.08, 0.42, cNeg);
-            const abyss = abyssMask * (48.0 + Math.pow(cNeg, 1.35) * 115.0);
-            // Глубоководные желоба на дне океана
-            const trenchRaw = 1.0 - Math.abs(this.riftNoise.fbm(dx * 3.4 + 7.1, dy * 3.4, dz * 3.4, 3, 2.0, 0.5));
-            const trench = Math.pow(this._smoothstep(0.55, 0.94, trenchRaw), 1.8) * 38.0 * abyssMask;
+            const abyss = abyssMask * (52.0 + Math.pow(cNeg, 1.35) * 120.0);
+            const tf = 2.6 * geoScale;
+            const trenchRaw = 1.0 - Math.abs(this.riftNoise.fbm(dx * tf + 7.1, dy * tf, dz * tf, 3, 2.0, 0.48));
+            const trench = Math.pow(this._smoothstep(0.60, 0.94, trenchRaw), 1.9) * 38.0 * abyssMask;
             height = -(shelf + abyss + trench);
         } else {
-            height = Math.pow(continent, 1.05) * 42.0;
+            // Континентальная основа с пологим подъёмом вглубь материка
+            height = Math.pow(continent, 0.92) * 36.0;
         }
 
-        // 2. Высокие горные хребты (Ridged Multifractal) на суше — до +105..115 м
-        const landMask = this._smoothstep(-0.02, 0.22, continent);
-        const ridgeRaw = 1.0 - Math.abs(this.mountainNoise.fbm(dx * 6.8, dy * 6.8, dz * 6.8, 4, 2.1, 0.52));
-        const mountainMask = this._smoothstep(0.42, 0.88, ridgeRaw);
-        const mountainHeight = Math.pow(mountainMask, 1.65) * 92.0 * landMask;
-        height += mountainHeight;
+        // 2. Живые холмы и волнистые долины (чтобы равнины не были "плоским столом")
+        const landMask = this._smoothstep(0.01, 0.18, continent);
+        const hillFreq = 6.5 * geoScale;
+        const hills = this.detailNoise.fbm(dx * hillFreq, dy * hillFreq, dz * hillFreq, 3, 2.0, 0.5);
+        // Мягкие холмы +6..+24 м на суше, плавно сходящие на нет у берега
+        height += hills * 16.0 * landMask;
 
-        // 3. Внутренние озёра (впадины на равнинах ниже seaLevel)
-        const lakeRaw = this.moistureNoise.fbm(dx * 8.5 + 11.3, dy * 8.5, dz * 8.5, 3, 2.0, 0.5);
-        const lakeMask = this._smoothstep(0.32, 0.58, lakeRaw) * landMask * (1.0 - mountainMask);
-        if (lakeMask > 0.01 && height < 18.0) {
-            height -= lakeMask * 22.0;
+        // 3. Отвесные скалы и террасированные плато (вертикальные уступы +26..+52 м)
+        const cliffFreq = 3.1 * geoScale;
+        const cliffRaw = this.riftNoise.fbm(dx * cliffFreq - 4.7, dy * cliffFreq + 2.3, dz * cliffFreq, 3, 2.0, 0.5);
+        // Резкая S-кривая создаёт чёткие отвесные скальные стены с ровным плато наверху
+        const cliffStep1 = this._smoothstep(0.14, 0.24, cliffRaw);
+        const cliffStep2 = this._smoothstep(0.42, 0.50, cliffRaw);
+        const cliffMask = (cliffStep1 * 0.65 + cliffStep2 * 0.55) * landMask;
+        height += cliffMask * 44.0;
+
+        // 4. Отдельные выразительные горные массивы и пики со скальными уступами
+        const mRegFreq = 2.2 * geoScale;
+        const regionRaw = this.mountainRegionNoise.fbm(dx * mRegFreq + 3.1, dy * mRegFreq, dz * mRegFreq - 1.9, 3, 2.0, 0.5);
+        const mountainRegion = this._smoothstep(0.08, 0.48, regionRaw) * landMask;
+
+        let mountainHeight = 0;
+        let mountainMask = 0;
+        if (mountainRegion > 0.001) {
+            const pkFreq = 7.8 * geoScale;
+            const peakNoise = this.mountainNoise.fbm(dx * pkFreq, dy * pkFreq, dz * pkFreq, 4, 2.08, 0.52);
+            const peakBase = THREE.MathUtils.clamp((peakNoise + 0.42) / 1.15, 0, 1);
+            const sharpPeaks = Math.pow(peakBase, 1.85);
+
+            const rdFreq = 5.4 * geoScale;
+            const ridgeNoise = 1.0 - Math.abs(this.mountainNoise.fbm(dx * rdFreq + 19.3, dy * rdFreq, dz * rdFreq, 3, 2.0, 0.48));
+            const ridgeAccent = Math.pow(this._smoothstep(0.45, 0.90, ridgeNoise), 1.65) * 0.45;
+
+            mountainMask = THREE.MathUtils.clamp((sharpPeaks * 0.80 + ridgeAccent) * mountainRegion, 0, 1);
+            // Ступенчатые скальные карнизы на склонах гор
+            const rawM = (mountainRegion * 36.0) + mountainMask * 185.0;
+            const terrace = Math.floor(rawM / 34.0) * 34.0 + this._smoothstep(0.15, 0.85, (rawM % 34.0) / 34.0) * 34.0;
+            mountainHeight = rawM * 0.72 + terrace * 0.28;
+            height += mountainHeight;
         }
 
-        // 4. Мелкий локальный рельеф
-        const detail = this.detailNoise.fbm(dx * 22.0, dy * 22.0, dz * 22.0, 3, 2.0, 0.5);
-        height += detail * 4.2;
+        // 5. Внутренние озёра в низинах (вне скальных плато и гор)
+        const lkFreq = 5.2 * geoScale;
+        const lakeRaw = this.moistureNoise.fbm(dx * lkFreq + 11.3, dy * lkFreq, dz * lkFreq, 3, 2.0, 0.48);
+        const lakeMask = this._smoothstep(0.34, 0.60, lakeRaw) * landMask * (1.0 - mountainRegion) * (1.0 - cliffStep1);
+        if (lakeMask > 0.01 && height < 24.0) {
+            height -= lakeMask * 32.0;
+        }
 
-        // 5. Глубокие разломы / каньоны на суше
-        const riftVal = Math.abs(this.riftNoise.fbm(dx * 5.0, dy * 5.0, dz * 5.0, 3, 2.0, 0.5));
-        const riftMask = (1.0 - this._smoothstep(0.0, 0.055, riftVal)) * landMask;
+        // 5. Мелкая микро-фактура склонов (шаг ~40–80 м)
+        const microFreq = 19.0 * geoScale;
+        const detail = this.detailNoise.fbm(dx * microFreq, dy * microFreq, dz * microFreq, 2, 2.0, 0.5);
+        height += detail * (3.2 + mountainRegion * 8.5);
+
+        // 7. Редкие каньоны/разломы (только в отдельных локальных зонах, вне горных пиков)
+        const rfFreq = 2.6 * geoScale;
+        const riftRegion = this._smoothstep(0.26, 0.56, this.riftNoise.fbm(dx * 1.8 * geoScale + 9.4, dy * 1.8 * geoScale, dz * 1.8 * geoScale, 2, 2.0, 0.5));
+        const riftVal = Math.abs(this.riftNoise.fbm(dx * rfFreq, dy * rfFreq, dz * rfFreq, 3, 2.0, 0.48));
+        const riftMask = (1.0 - this._smoothstep(0.0, 0.015, riftVal)) * riftRegion * landMask * (1.0 - mountainRegion * 0.8);
         if (riftMask > 0.001) {
-            height -= riftMask * 28.0;
+            height -= riftMask * 26.0;
         }
 
-        // 6. Глубокие русла рек, заполняющиеся водой ниже seaLevel
-        const riverVal = Math.abs(this.riverNoise.fbm(dx * 6.0, dy * 6.0, dz * 6.0, 3, 2.0, 0.45));
-        const riverMask = (1.0 - this._smoothstep(0.0, 0.036, riverVal)) * this._smoothstep(-0.02, 0.14, continent) * (1.0 - mountainMask);
+        // 8. Редкие русла рек (только во влажных регионах на равнинах)
+        const rvFreq = 2.8 * geoScale;
+        const riverRegion = this._smoothstep(0.18, 0.52, this.moistureNoise.fbm(dx * 2.1 * geoScale - 5.2, dy * 2.1 * geoScale, dz * 2.1 * geoScale, 2, 2.0, 0.5));
+        const riverVal = Math.abs(this.riverNoise.fbm(dx * rvFreq, dy * rvFreq, dz * rvFreq, 3, 2.0, 0.45));
+        const riverMask = (1.0 - this._smoothstep(0.0, 0.014, riverVal)) * riverRegion * this._smoothstep(0.0, 0.16, continent) * (1.0 - mountainRegion);
         if (riverMask > 0.01) {
-            height -= riverMask * 18.0;
+            height -= riverMask * 16.0;
         }
 
         // 7. Кратеры и карьеры (чаша + приподнятый вал)
@@ -161,24 +207,23 @@ export class PlanetGenerator {
             const normR = angDist / c.angRadius;
             if (normR < 1.0) {
                 const bowl = (1.0 - normR * normR);
-                height -= bowl * c.depth * 1.35;
+                height -= bowl * c.depth * 1.15;
                 craterMask = Math.max(craterMask, bowl);
             } else {
                 const rimT = (normR - 1.0) / 0.35;
                 const rim = Math.sin(rimT * Math.PI);
-                height += rim * c.rimHeight * 1.25;
-                craterMask = Math.max(craterMask, rim * 0.6);
+                height += rim * c.rimHeight * 1.05;
+                craterMask = Math.max(craterMask, rim * 0.55);
             }
         }
 
-        // 8. Реалистичная температура (°C):
-        // cos(широты) даёт +32°C на экваторе, +14°C в умеренном поясе (45°), -34°C на полюсах (90°),
-        // плюс климатическая вариация ±8°C и высотный градиент (-0.22°C на каждый метр высоты в горах)
-        const absLat = Math.abs(dy); // sin(|широты|)
+        // 8. Плавный климатический профиль (°C) без резких скачков:
+        // Широтный градиент (-32°C на полюсах -> +32°C на экваторе) + мягкая региональная вариация (±4.5°C) + высотное охлаждение
+        const absLat = Math.abs(dy);
         const cosLat = Math.sqrt(Math.max(0, 1.0 - absLat * absLat));
-        const baseTempC = -34.0 + Math.pow(cosLat, 0.85) * 66.0 + this.tempOffsetC;
-        const regionalTempC = this.tempNoise.fbm(dx * 2.8, dy * 2.8, dz * 2.8, 3, 2.0, 0.5) * 10.0;
-        const altCoolingC = Math.max(0, height) * 0.24;
+        const baseTempC = -32.0 + Math.pow(cosLat, 0.9) * 64.0 + this.tempOffsetC;
+        const regionalTempC = this.tempNoise.fbm(dx * 1.35, dy * 1.35, dz * 1.35, 2, 2.0, 0.5) * 4.5;
+        const altCoolingC = Math.max(0, height) * 0.14;
         const temperatureCelsius = Math.round(baseTempC + regionalTempC - altCoolingC);
         const temperature = THREE.MathUtils.clamp((temperatureCelsius + 40.0) / 84.0, 0, 1);
 
@@ -189,26 +234,25 @@ export class PlanetGenerator {
             1
         );
 
-        // 10. Разметка водных зон: вода появляется ТОЛЬКО на планетах с гидросферой (океаны, озёра, реки)
+        // 10. Разметка водных зон: вода естественно заполняет ВСЕ низины ниже seaLevel
+        // (океаны, заливы, фьорды, озёра и русла рек), кроме сухих метеоритных кратеров в глубине суши
         let isWater = false;
         let waterType = null;
         let waterDepth = 0;
         let waterSurfaceLevel = this.seaLevel;
 
-        if (this.hasWater) {
-            const isOceanBasin = continent < 0.02;
-            const isRiverBasin = riverMask > 0.32 && continent >= 0.0;
-            const isLakeBasin = lakeMask > 0.32 && continent >= 0.0;
-
-            if ((isOceanBasin || isRiverBasin || isLakeBasin) && height < waterSurfaceLevel) {
+        if (this.hasWater && height < waterSurfaceLevel) {
+            const isDryCrater = craterMask > 0.35 && continent > 0.10;
+            const isDryCanyon = riftMask > 0.45 && continent > 0.14;
+            if (!isDryCrater && !isDryCanyon) {
                 isWater = true;
                 waterDepth = waterSurfaceLevel - height;
-                if (isRiverBasin && !isOceanBasin) {
+                if (riverMask > 0.25 && continent > 0.04) {
                     waterType = 'river';
-                } else if (isLakeBasin && !isOceanBasin) {
+                } else if (lakeMask > 0.22 && continent > 0.04) {
                     waterType = 'lake';
                 } else {
-                    waterType = waterDepth > 18.0 ? 'ocean' : 'sea';
+                    waterType = waterDepth > 20.0 ? 'ocean' : 'sea';
                 }
             }
         }

@@ -20,7 +20,7 @@ import { RocketLogisticsSystem } from './space/RocketLogisticsSystem.js';
 const engine = new Engine('gameCanvas');
 engine.renderer.scene.background = new THREE.Color(0x04070d);
 engine.renderer.camera.near = 0.25;
-engine.renderer.camera.far = 90000;
+engine.renderer.camera.far = 260000;
 engine.renderer.camera.updateProjectionMatrix();
 
 // 2. Космическое освещение (направление задаётся звездой Helios-Prime через StarSystem)
@@ -50,7 +50,7 @@ engine.renderer.scene.add(sunLight.target);
     for (let i = 0; i < starCount; i++) {
         const theta = Math.random() * Math.PI * 2;
         const phi = Math.acos(2 * Math.random() - 1);
-        const r = 46000 + Math.random() * 26000;
+        const r = 140000 + Math.random() * 75000;
         starPositions[i * 3]     = r * Math.sin(phi) * Math.cos(theta);
         starPositions[i * 3 + 1] = r * Math.sin(phi) * Math.sin(theta);
         starPositions[i * 3 + 2] = r * Math.cos(phi);
@@ -59,7 +59,7 @@ engine.renderer.scene.add(sunLight.target);
     starGeo.setAttribute('position', new THREE.BufferAttribute(starPositions, 3));
     const starMat = new THREE.PointsMaterial({
         color: 0xddeeff,
-        size: 72,
+        size: 210,
         sizeAttenuation: true,
         fog: false
     });
@@ -80,7 +80,7 @@ const starSystem = starSystemObj.addComponent(StarSystem, {
     simClock,
     sunLight,
     starName: 'Helios-Prime',
-    starRadius: 1250
+    starRadius: 5200
 });
 engine.addGameObject(starSystemObj);
 
@@ -92,16 +92,19 @@ const terraCtx = starSystem.addPlanet({
     atmosphereColor: 0x4ca6ff,
     markerColor: '#38bdf8',
     solarMultiplier: 1.0,
-    radius: 2000,
-    heightAmplitude: 190.0,
+    radius: 10000,
+    chunkWorldSize: 64,
+    viewRadius: 1400,
+    maxChunksPerFrame: 8,
+    heightAmplitude: 260.0,
     seaLevel: 0.0,
     gravity: 32.0,
     seed: 4201,
     resourceSeed: 7731,
-    patchCount: 240,
-    orbitRadius: 11000,
+    patchCount: 420,
+    orbitRadius: 55000,
     orbitAngle: 0.35,
-    orbitSpeed: 0.00018,
+    orbitSpeed: 0.00004,
     orbitInclination: 0.03,
     spawnLat: 32
 });
@@ -115,16 +118,19 @@ const pyrosCtx = starSystem.addPlanet({
     atmosphereColor: 0xff6b35,
     markerColor: '#fb923c',
     solarMultiplier: 1.45,
-    radius: 1150,
-    heightAmplitude: 135.0,
+    radius: 5800,
+    chunkWorldSize: 64,
+    viewRadius: 1400,
+    maxChunksPerFrame: 8,
+    heightAmplitude: 220.0,
     seaLevel: -999.0,
     gravity: 26.0,
     seed: 8821,
     resourceSeed: 9123,
-    patchCount: 160,
-    orbitRadius: 6500,
+    patchCount: 280,
+    orbitRadius: 32000,
     orbitAngle: 0.85,
-    orbitSpeed: 0.00032,
+    orbitSpeed: 0.00007,
     orbitInclination: -0.05,
     spawnLat: 18
 });
@@ -138,16 +144,19 @@ const cryosCtx = starSystem.addPlanet({
     atmosphereColor: 0x7dd3fc,
     markerColor: '#a5f3fc',
     solarMultiplier: 0.65,
-    radius: 1350,
-    heightAmplitude: 155.0,
+    radius: 6800,
+    chunkWorldSize: 64,
+    viewRadius: 1400,
+    maxChunksPerFrame: 8,
+    heightAmplitude: 230.0,
     seaLevel: 0.0,
     gravity: 29.0,
     seed: 1337,
     resourceSeed: 5519,
-    patchCount: 180,
-    orbitRadius: 16200,
+    patchCount: 310,
+    orbitRadius: 82000,
     orbitAngle: -0.18,
-    orbitSpeed: 0.00011,
+    orbitSpeed: 0.000025,
     orbitInclination: 0.06,
     spawnLat: 26
 });
@@ -240,7 +249,30 @@ engine.addGameObject(hudObj);
         engine.setRenderMode(enabled);
     });
 
-    // Слайдеры живой настройки шейдера воды (применяются ко всем планетам с водой)
+    const syncViewDistUI = dbg.addSlider('ViewDist', 300, 3000, 50, terraCtx.planet.viewRadius, (val) => {
+        for (const p of starSystem.planets) {
+            p.planet.viewRadius = val;
+        }
+    });
+
+    const syncLodScaleUI = dbg.addSlider('LodScale', 0.3, 3.0, 0.05, terraCtx.planet.lodDistanceScale, (val) => {
+        for (const p of starSystem.planets) {
+            p.planet.lodDistanceScale = val;
+        }
+    });
+
+    // Выпадающее меню настроек шейдера воды (скрыто по умолчанию, чтобы не загромождать панель)
+    const waterDetails = document.createElement('details');
+    waterDetails.style.cssText = 'position:relative;display:inline-block;';
+    const waterSummary = document.createElement('summary');
+    waterSummary.textContent = 'Вода ▾';
+    waterSummary.style.cssText = 'cursor:pointer;padding:2px 8px;border-radius:4px;background:rgba(14,116,144,0.35);border:1px solid rgba(56,189,248,0.4);color:#7dd3fc;user-select:none;list-style:none;';
+    const waterDrop = document.createElement('div');
+    waterDrop.style.cssText = 'position:absolute;top:100%;left:0;margin-top:6px;padding:10px 12px;background:rgba(8,14,26,0.96);border:1px solid rgba(56,189,248,0.45);border-radius:8px;display:grid;grid-template-columns:repeat(2,minmax(200px,1fr));gap:8px 14px;z-index:10000;box-shadow:0 12px 30px rgba(0,0,0,0.65);';
+    waterDetails.appendChild(waterSummary);
+    waterDetails.appendChild(waterDrop);
+    dbg._controlsRow.appendChild(waterDetails);
+
     const waterSliders = [
         { key: 'uWaveHeight',     label: 'WaveH',     min: 0.0, max: 4.0,  step: 0.05, val: 1.0 },
         { key: 'uWaveFreq',       label: 'WaveFreq',  min: 0.2, max: 3.0,  step: 0.05, val: 1.0 },
@@ -254,12 +286,61 @@ engine.addGameObject(hudObj);
         { key: 'uClarity',        label: 'Clarity',   min: 0.05, max: 0.6, step: 0.01, val: 0.22 }
     ];
     for (const s of waterSliders) {
-        dbg.addSlider(s.label, s.min, s.max, s.step, s.val, (v) => {
+        const row = document.createElement('label');
+        row.style.cssText = 'display:flex;align-items:center;gap:6px;user-select:none;font-size:12px;';
+        const lbl = document.createElement('span');
+        lbl.textContent = `${s.label}:`;
+        lbl.style.cssText = 'min-width:68px;color:#cbd5e1;';
+        const rng = document.createElement('input');
+        rng.type = 'range';
+        rng.min = String(s.min);
+        rng.max = String(s.max);
+        rng.step = String(s.step);
+        rng.value = String(s.val);
+        rng.style.cssText = 'width:86px;cursor:pointer;';
+        const out = document.createElement('span');
+        out.textContent = String(s.val);
+        out.style.cssText = 'min-width:34px;color:#7dd3fc;';
+        rng.addEventListener('input', () => {
+            const v = parseFloat(rng.value);
+            out.textContent = String(v);
             for (const p of starSystem.planets) {
                 if (p.water) p.water.setParam(s.key, v);
             }
         });
+        row.appendChild(lbl);
+        row.appendChild(rng);
+        row.appendChild(out);
+        waterDrop.appendChild(row);
     }
+
+    dbg.registerCommand('view_dist', 'Дальность отрисовки планеты (метры): view_dist <300..3000>', (args) => {
+        const val = parseFloat(args[0]);
+        if (Number.isNaN(val) || val < 150) {
+            dbg.log(`Текущая дальность отрисовки: ${starSystem.activePlanet?.planet.viewRadius ?? 1400} м`, 'info');
+            return;
+        }
+        const clamped = THREE.MathUtils.clamp(val, 200, 4000);
+        for (const p of starSystem.planets) {
+            p.planet.viewRadius = clamped;
+        }
+        syncViewDistUI(clamped);
+        dbg.log(`Дальность отрисовки (viewRadius) = ${clamped} м`, 'success');
+    });
+
+    dbg.registerCommand('lod_scale', 'Масштаб дистанций между уровнями LOD: lod_scale <0.3..3.0>', (args) => {
+        const val = parseFloat(args[0]);
+        if (Number.isNaN(val) || val <= 0) {
+            dbg.log(`Текущий масштаб LOD: x${starSystem.activePlanet?.planet.lodDistanceScale ?? 1.0}`, 'info');
+            return;
+        }
+        const clamped = THREE.MathUtils.clamp(val, 0.2, 4.0);
+        for (const p of starSystem.planets) {
+            p.planet.lodDistanceScale = clamped;
+        }
+        syncLodScaleUI(clamped);
+        dbg.log(`Дистанции между LOD умножены на x${clamped}`, 'success');
+    });
 
     dbg.registerCommand('water_export', 'Вывести и скопировать параметры шейдера воды (JSON)', () => {
         const w = starSystem.activePlanet?.water ?? terraCtx.water;

@@ -398,6 +398,77 @@ const UNDERWATER_DUST_FRAGMENT = /* glsl */ `
     }
 `;
 
+const FAR_OCEAN_VERTEX = /* glsl */ `
+    attribute float aWaterDepth;
+    varying vec3 vWorldPos;
+    varying vec3 vNormal;
+    varying float vDepth;
+    void main() {
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vWorldPos = wp.xyz;
+        vNormal = normalize(position);
+        vDepth = aWaterDepth;
+        gl_Position = projectionMatrix * viewMatrix * wp;
+    }
+`;
+
+const FAR_OCEAN_FRAGMENT = /* glsl */ `
+    uniform vec3 uSunDir;
+    uniform float uPatchActive;
+    uniform float uFadeStart;
+    uniform float uFadeEnd;
+    uniform float uFresnelPower;
+    uniform float uSpecular;
+    uniform float uClarity;
+
+    varying vec3 vWorldPos;
+    varying vec3 vNormal;
+    varying float vDepth;
+
+    vec3 evalFarSky(vec3 reflDir, vec3 up, vec3 sunDir, float dayFactor) {
+        float u = clamp(dot(reflDir, up), 0.0, 1.0);
+        vec3 zenith = vec3(0.08, 0.24, 0.52);
+        vec3 horizon = vec3(0.48, 0.72, 0.92);
+        vec3 daySky = mix(horizon, zenith, pow(u, 0.55));
+        float sunGlow = pow(max(0.0, dot(reflDir, sunDir)), 18.0);
+        daySky += vec3(1.0, 0.92, 0.78) * sunGlow * 0.45;
+        return mix(vec3(0.02, 0.05, 0.11), daySky, dayFactor);
+    }
+
+    void main() {
+        if (vDepth <= 0.02) discard;
+
+        float distCam = distance(vWorldPos, cameraPosition);
+        float blendMask = 1.0;
+        if (uPatchActive > 0.5) {
+            if (distCam < uFadeStart) discard;
+            blendMask = smoothstep(uFadeStart, uFadeEnd, distCam);
+        }
+
+        vec3 N = normalize(vNormal);
+        vec3 V = normalize(cameraPosition - vWorldPos);
+        vec3 L = normalize(uSunDir);
+        float dayFactor = smoothstep(-0.18, 0.28, dot(N, L));
+
+        vec3 absorption = exp(-max(0.0, vDepth) * vec3(uClarity, uClarity * 0.30, uClarity * 0.12));
+        vec3 waterBody = mix(vec3(0.015, 0.10, 0.22), vec3(0.06, 0.52, 0.56), clamp(absorption.g, 0.0, 1.0));
+        float ndotl = max(0.0, dot(N, L));
+        vec3 litBody = waterBody * (mix(0.16, 0.40, dayFactor) + ndotl * 0.75 * dayFactor);
+
+        float fresnel = 0.02 + 0.98 * pow(1.0 - max(0.0, dot(N, V)), uFresnelPower);
+        vec3 skyRefl = evalFarSky(reflect(-V, N), N, L, dayFactor);
+        vec3 col = mix(litBody, skyRefl, clamp(fresnel * 0.92, 0.0, 0.94));
+
+        vec3 H = normalize(L + V);
+        float spec = pow(max(0.0, dot(N, H)), 140.0) * 1.4 * uSpecular * dayFactor;
+        col += vec3(1.0, 0.96, 0.88) * spec;
+
+        float shoreAlpha = smoothstep(0.02, 1.2, vDepth);
+        float alpha = clamp(mix(0.65, 0.94, fresnel) * shoreAlpha * blendMask, 0.0, 0.96);
+        gl_FragColor = vec4(col, alpha);
+    }
+`;
+
 export class PlanetWater extends Component {
     /**
      * @param {GameObject} gameObject
@@ -407,13 +478,15 @@ export class PlanetWater extends Component {
         super(gameObject);
         this.planet = options.planet;
         this.sunDir = (options.sunDir ?? new THREE.Vector3(0.65, 0.55, 0.52)).clone().normalize();
-        this.patchSize = options.patchSize ?? 360;
-        this.patchRes = options.patchRes ?? 96;
+        this.patchSize = options.patchSize ?? 520;
+        this.patchRes = options.patchRes ?? 104;
         this.isCameraUnderwater = false;
 
         this._patchMesh = null;
         this._patchGeo = null;
         this._patchMat = null;
+        this._farOceanMesh = null;
+        this._farOceanMat = null;
         this._underwaterQuad = null;
         this._underwaterMat = null;
         this._screenTex = null;
@@ -449,8 +522,78 @@ export class PlanetWater extends Component {
 
     start() {
         this._initLocalWaterPatch();
+        this._initFarOceanSphere();
         this._initUnderwaterQuad();
         this._initUnderwaterDust();
+    }
+
+    _initFarOceanSphere() {
+        const seaLevel = this.planet.generator.seaLevel;
+        const seaRadius = this.planet.radius + seaLevel;
+        const farOceanR = seaRadius - 0.15;
+        const baseGeo = new THREE.IcosahedronGeometry(farOceanR, 7);
+        const nonIdx = baseGeo.index ? baseGeo.toNonIndexed() : baseGeo;
+        const srcPos = nonIdx.attributes.position;
+        const triCount = srcPos.count / 3;
+
+        const outPos = [];
+        const outDepth = [];
+        const d0 = new THREE.Vector3();
+        const d1 = new THREE.Vector3();
+        const d2 = new THREE.Vector3();
+
+        for (let t = 0; t < triCount; t++) {
+            const i0 = t * 3;
+            d0.set(srcPos.getX(i0), srcPos.getY(i0), srcPos.getZ(i0)).normalize();
+            d1.set(srcPos.getX(i0 + 1), srcPos.getY(i0 + 1), srcPos.getZ(i0 + 1)).normalize();
+            d2.set(srcPos.getX(i0 + 2), srcPos.getY(i0 + 2), srcPos.getZ(i0 + 2)).normalize();
+
+            const s0 = this.planet.generator.sampleTerrain(d0.x, d0.y, d0.z);
+            const s1 = this.planet.generator.sampleTerrain(d1.x, d1.y, d1.z);
+            const s2 = this.planet.generator.sampleTerrain(d2.x, d2.y, d2.z);
+
+            if (!s0.isWater && !s1.isWater && !s2.isWater) continue;
+
+            outPos.push(
+                d0.x * seaRadius, d0.y * seaRadius, d0.z * seaRadius,
+                d1.x * seaRadius, d1.y * seaRadius, d1.z * seaRadius,
+                d2.x * seaRadius, d2.y * seaRadius, d2.z * seaRadius
+            );
+            outDepth.push(
+                s0.isWater ? s0.waterDepth : Math.min(-0.01, seaLevel - s0.height),
+                s1.isWater ? s1.waterDepth : Math.min(-0.01, seaLevel - s1.height),
+                s2.isWater ? s2.waterDepth : Math.min(-0.01, seaLevel - s2.height)
+            );
+        }
+
+        nonIdx.dispose();
+        if (baseGeo !== nonIdx) baseGeo.dispose();
+
+        const farGeo = new THREE.BufferGeometry();
+        farGeo.setAttribute('position', new THREE.Float32BufferAttribute(outPos, 3));
+        farGeo.setAttribute('aWaterDepth', new THREE.Float32BufferAttribute(outDepth, 1));
+
+        this._farOceanMat = new THREE.ShaderMaterial({
+            vertexShader: FAR_OCEAN_VERTEX,
+            fragmentShader: FAR_OCEAN_FRAGMENT,
+            uniforms: {
+                uSunDir: { value: this.sunDir },
+                uPatchActive: { value: 1.0 },
+                uFadeStart: { value: this.patchSize * 0.36 },
+                uFadeEnd: { value: this.patchSize * 0.49 },
+                uFresnelPower: { value: 4.5 },
+                uSpecular: { value: 1.0 },
+                uClarity: { value: 0.22 }
+            },
+            transparent: true,
+            depthWrite: true,
+            side: THREE.FrontSide
+        });
+
+        this._farOceanMesh = new THREE.Mesh(farGeo, this._farOceanMat);
+        this._farOceanMesh.frustumCulled = false;
+        this._farOceanMesh.renderOrder = 1;
+        this.transform.add(this._farOceanMesh);
     }
 
     _initLocalWaterPatch() {
@@ -765,9 +908,19 @@ export class PlanetWater extends Component {
         this._camLocalPos.subVectors(camera.position, planetPos);
         const camDist = this._camLocalPos.length();
 
-        // Если камера далеко от этой планеты (например, на другой планете или в космосе) — отключаем локальный патч воды
-        if (camDist > seaRadius + 750.0) {
+        if (this._farOceanMesh) {
+            this._farOceanMesh.position.copy(planetPos);
+        }
+
+        // Дальняя сфера океана (_farOceanMesh) видна ТОЛЬКО из космоса;
+        // на поверхности планеты рендерится только локальный детальный патч волн (_patchMesh)
+        const isFarSpace = camDist > seaRadius + 900.0;
+        if (this._farOceanMesh) {
+            this._farOceanMesh.visible = isFarSpace;
+        }
+        if (isFarSpace) {
             if (this._patchMesh) this._patchMesh.visible = false;
+            if (this._farOceanMat) this._farOceanMat.uniforms.uPatchActive.value = 0.0;
             if (this._underwaterQuad) this._underwaterQuad.visible = false;
             if (this._dustPoints) this._dustPoints.visible = false;
             if (this.isCameraUnderwater) {

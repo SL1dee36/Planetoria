@@ -188,7 +188,7 @@ export class StarSystem extends Component {
             this.engine.addGameObject(waterObj);
         }
 
-        const gridSize = cfg.gridSize ?? Math.max(512, Math.round((planet.radius / 2000) * 1024));
+        const gridSize = cfg.gridSize ?? Math.min(16384, Math.max(512, Math.round((planet.radius / 2000) * 1024)));
         const grid = new SphericalGrid(planet, gridSize);
         const raycaster = new PlanetRaycaster(planet, grid, 42.0);
         const spawnDir = planet.generator.findLandDirectionAtLatitude(cfg.spawnLat ?? 32, sunDir);

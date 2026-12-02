@@ -19,10 +19,12 @@ export class SphericalBody extends Component {
         this.playerRadius = options.playerRadius ?? 0.5;
         this.groundOffset = options.groundOffset ?? 1.0;
         this.friction = options.friction ?? 0.22;
-        this.groundSnapDistance = options.groundSnapDistance ?? 0.55;
+        this.groundSnapDistance = options.groundSnapDistance ?? 1.15;
+        this.maxWalkableSlope = options.maxWalkableSlope ?? 1.28; // ~52° (блокирует забегание на отвесные скалы)
         this.useGravity = options.useGravity ?? true;
         this.noclip = options.noclip ?? false;
         this.spaceFlight = false;
+        this._justJumped = false;
 
         this.velocity = new THREE.Vector3();
         this.isGrounded = false;
@@ -32,6 +34,8 @@ export class SphericalBody extends Component {
 
         this._radialVel = new THREE.Vector3();
         this._tangentVel = new THREE.Vector3();
+        this._prevPos = new THREE.Vector3();
+        this._prevUp = new THREE.Vector3();
         this._tmpDelta = new THREE.Vector3();
         this._tmpLocalPos = new THREE.Vector3();
         this._tmpInvQuat = new THREE.Quaternion();
@@ -126,29 +130,52 @@ export class SphericalBody extends Component {
             this.velocity.copy(this._tangentVel).add(this._radialVel);
         }
 
-        // 4. Интеграция позиции
+        // 4. Интеграция позиции с защитой от забегания на отвесные скалы и «трамплинов» на склонах
+        this._prevPos.copy(pos);
+        this._prevUp.copy(this.up);
+        const prevSurfRadius = this.planet.getSurfaceRadiusAt(this._prevUp) + this.groundOffset;
+
+        // Ограничиваем максимальную скорость на поверхности/в падении, чтобы физика не разгонялась бесконтрольно
+        const maxSpeed = 65.0;
+        if (this.velocity.lengthSq() > maxSpeed * maxSpeed) {
+            this.velocity.setLength(maxSpeed);
+        }
+
         pos.addScaledVector(this.velocity, dt);
 
         // 5. Разрешение коллизии с поверхностью планеты + прилипание к склонам/кривизне сферы
         this.up.subVectors(pos, planetPos);
-        const currentDist = this.up.length();
+        let currentDist = this.up.length();
         if (currentDist > 0.0001) {
             this.up.divideScalar(currentDist);
         } else {
             this.up.set(0, 1, 0);
         }
 
-        const targetRadius = this.planet.getSurfaceRadiusAt(this.up) + this.groundOffset;
+        let targetRadius = this.planet.getSurfaceRadiusAt(this.up) + this.groundOffset;
+
+        // Если на земле упёрлись в отвесную скалу (подъём круче ~52°) — блокируем шаг в стену, не подкидывая игрока вверх
+        const horizStep = this._tmpDelta.subVectors(pos, this._prevPos).length();
+        const surfRise = targetRadius - prevSurfRadius;
+        if (wasGrounded && !this._justJumped && horizStep > 0.005 && surfRise > 0.25 && (surfRise / horizStep) > this.maxWalkableSlope) {
+            pos.copy(this._prevPos);
+            this.up.copy(this._prevUp);
+            currentDist = prevSurfRadius;
+            targetRadius = prevSurfRadius;
+            // Гасим горизонтальную скорость в стену скалы
+            this.velocity.multiplyScalar(0.15);
+        }
+
         const vRadAfter = this.velocity.dot(this.up);
 
-        // Приземление или удержание на склоне (компенсирует центробежный отрыв при быстром беге по сфере)
-        const isWithinSnap = wasGrounded && vRadAfter <= 0.1 && (currentDist - targetRadius) <= this.groundSnapDistance;
+        // Приземление или удержание на склоне (без подлёта на гребнях!)
+        const isWithinSnap = wasGrounded && !this._justJumped && vRadAfter <= 1.2 && (currentDist - targetRadius) <= this.groundSnapDistance;
 
         if (currentDist <= targetRadius || isWithinSnap) {
             pos.copy(planetPos).addScaledVector(this.up, targetRadius);
 
-            // Обнуляем радиальную составляющую, чтобы не копить вертикальный дрейф по касательной
-            if (vRadAfter < 0 || isWithinSnap) {
+            // На земле/склоне всегда обнуляем паразитную радиальную скорость (кроме явного прыжка Space)
+            if (!this._justJumped) {
                 this.velocity.addScaledVector(this.up, -vRadAfter);
             }
             this.isGrounded = true;
@@ -159,6 +186,7 @@ export class SphericalBody extends Component {
             }
             this.isGrounded = false;
         }
+        this._justJumped = false;
 
         // 6. OBB-коллизии со всеми постройками + конвейерное движение и поворот камеры на поворотах
         if (this.buildingManager) {

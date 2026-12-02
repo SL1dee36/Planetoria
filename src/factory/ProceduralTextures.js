@@ -238,6 +238,123 @@ export function createTerrainCliffTexture() {
 }
 
 /**
+ * Бесшовная текстура песка / барханов с мягкой ветровой рябью (256x256).
+ */
+export function createTerrainSandTexture() {
+    const size = 256;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    const img = ctx.createImageData(size, size);
+    const data = img.data;
+    const twoPi = Math.PI * 2;
+
+    for (let y = 0; y < size; y++) {
+        const ny = y / size;
+        for (let x = 0; x < size; x++) {
+            const nx = x / size;
+            const ripple = Math.sin(twoPi * (ny * 8.0 + Math.sin(twoPi * nx * 2.0) * 0.25)) * 12
+                         + Math.cos(twoPi * (ny * 16.0 - nx * 2.0)) * 5;
+            const grain = ((((x * 374761393 + y * 668265263) ^ (x * 1274126177)) >>> 0) % 19) - 9;
+            const v = Math.max(150, Math.min(255, Math.round(218 + ripple + grain)));
+            const idx = (y * size + x) * 4;
+            data[idx] = v;
+            data[idx + 1] = Math.round(v * 0.96);
+            data[idx + 2] = Math.round(v * 0.88);
+            data[idx + 3] = 255;
+        }
+    }
+    ctx.putImageData(img, 0, 0);
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+}
+
+/**
+ * Бесшовная текстура снега / ледяного наста с мягкими сугробами и искорками (256x256).
+ */
+export function createTerrainSnowTexture() {
+    const size = 256;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    const img = ctx.createImageData(size, size);
+    const data = img.data;
+    const twoPi = Math.PI * 2;
+
+    for (let y = 0; y < size; y++) {
+        const ny = y / size;
+        for (let x = 0; x < size; x++) {
+            const nx = x / size;
+            const drift = Math.sin(twoPi * (nx * 3.0 + ny * 2.0)) * 9
+                        + Math.cos(twoPi * (nx * 5.0 - ny * 4.0)) * 6;
+            const hash = (((x * 1597334677) ^ (y * 3812015801)) >>> 0) % 100;
+            const sparkle = hash > 96 ? 18 : 0;
+            const v = Math.max(185, Math.min(255, Math.round(234 + drift + sparkle)));
+            const idx = (y * size + x) * 4;
+            data[idx] = Math.round(v * 0.96);
+            data[idx + 1] = Math.round(v * 0.98);
+            data[idx + 2] = v;
+            data[idx + 3] = 255;
+        }
+    }
+    ctx.putImageData(img, 0, 0);
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+}
+
+/**
+ * Бесшовная текстура тёмного вулканического базальта / трещиноватого камня (256x256).
+ */
+export function createTerrainBasaltTexture() {
+    const size = 256;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d');
+
+    ctx.fillStyle = '#9a9694';
+    ctx.fillRect(0, 0, size, size);
+
+    // Трещины и угловатые базальтовые плиты
+    for (let i = 0; i < 480; i++) {
+        const x = (i * 97) % size;
+        const y = (i * 53) % size;
+        const w = 6 + (i % 18);
+        const h = 4 + ((i * 7) % 14);
+        const shade = 95 + ((i * 41) % 90);
+        ctx.fillStyle = `rgba(${shade},${shade - 4},${shade - 6},0.48)`;
+        ctx.fillRect(x, y, w, h);
+    }
+
+    ctx.strokeStyle = 'rgba(42, 38, 40, 0.55)';
+    ctx.lineWidth = 2;
+    for (let i = 0; i < 42; i++) {
+        const x0 = (i * 61) % size;
+        const y0 = (i * 89) % size;
+        ctx.beginPath();
+        ctx.moveTo(x0, y0);
+        ctx.lineTo(x0 + ((i % 2 === 0 ? 1 : -1) * (18 + (i % 24))), y0 + 12 + (i % 20));
+        ctx.stroke();
+    }
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+}
+
+/**
  * Бесшовная тайловая карта нормалей (256x256) для реалистичной водной ряби (стиль Three.js Ocean).
  */
 export function createWaterNormalMap() {
