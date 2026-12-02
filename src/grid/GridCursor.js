@@ -153,6 +153,11 @@ export class GridCursor extends Component {
     }
 
     update() {
+        if (this.playerController?.inSpaceship) {
+            this.transform.visible = false;
+            this._cancelSplineBuild();
+            return;
+        }
         const input = this.engine.inputManager;
 
         // Переключение режима строительства (B)

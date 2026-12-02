@@ -52,6 +52,7 @@ export class SphericalBody extends Component {
 
     update(deltaTime) {
         if (!this.planet) return;
+        if (this.playerController?.inSpaceship) return;
 
         const dt = Math.min(deltaTime, 0.05);
         const pos = this.transform.position;

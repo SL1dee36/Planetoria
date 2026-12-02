@@ -15,6 +15,7 @@ import { InventoryUI } from './ui/InventoryUI.js';
 import { HudManager } from './ui/HudManager.js';
 import { StarSystem } from './space/StarSystem.js';
 import { RocketLogisticsSystem } from './space/RocketLogisticsSystem.js';
+import { Spaceship } from './space/Spaceship.js';
 
 // 1. Инициализация ядра движка
 const engine = new Engine('gameCanvas');
@@ -197,9 +198,27 @@ const playerController = playerObj.addComponent(PlayerController, {
     jumpSpeed: 13.5,
     eyeOffset: 0.75
 });
+playerBody.playerController = playerController;
 
 engine.setPlayer(playerObj);
 engine.addGameObject(playerObj);
+
+// 7.5 Космический корабль Valkyrie-MK1 на поверхности рядом со стартом (вход по E, старт по Space)
+const shipObj = new GameObject('Spaceship_Valkyrie');
+const spaceship = shipObj.addComponent(Spaceship, {
+    starSystem,
+    playerObject: playerObj,
+    playerBody,
+    playerController,
+    shipName: 'Valkyrie-MK1'
+});
+engine.addGameObject(shipObj);
+{
+    const ref = Math.abs(spawnDir.y) < 0.9 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0);
+    const tanU = new THREE.Vector3().crossVectors(ref, spawnDir).normalize();
+    const shipDir = spawnDir.clone().multiplyScalar(terraCtx.planet.radius).addScaledVector(tanU, 18.0).normalize();
+    spaceship.placeOnPlanet(terraCtx, shipDir);
+}
 
 const playerInventory = new PlayerInventory();
 const inventoryUI = new InventoryUI(engine, playerInventory, terraCtx.powerGrid);
@@ -215,13 +234,15 @@ const gridCursor = cursorObj.addComponent(GridCursor, {
     inventory: playerInventory,
     inventoryUI
 });
+gridCursor.playerController = playerController;
 engine.addGameObject(cursorObj);
 
 starSystem.bindPlayer({
     playerObject: playerObj,
     playerBody,
     playerController,
-    gridCursor
+    gridCursor,
+    spaceship
 });
 starSystem.setActivePlanet(terraCtx, true);
 
@@ -233,6 +254,7 @@ hudObj.addComponent(HudManager, {
     gridCursor,
     playerObject: playerObj,
     playerBody,
+    spaceship,
     inventoryUI
 });
 engine.addGameObject(hudObj);
@@ -268,6 +290,10 @@ engine.addGameObject(hudObj);
         for (const p of starSystem.planets) {
             p.planet.lodDistanceScale = val;
         }
+    });
+
+    const syncTimeScaleUI = dbg.addSlider('TimeScale', 0.1, 20.0, 0.1, simClock.timeScale, (val) => {
+        simClock.timeScale = val;
     });
 
     // Выпадающее меню настроек шейдера воды (скрыто по умолчанию, чтобы не загромождать панель)
@@ -335,6 +361,42 @@ engine.addGameObject(hudObj);
         }
         syncViewDistUI(clamped);
         dbg.log(`Дальность отрисовки (viewRadius) = ${clamped} м`, 'success');
+    });
+
+    dbg.registerCommand('tps', 'Установить частоту тиков симуляции (TPS): tps <5..240>', (args) => {
+        const val = parseFloat(args[0]);
+        if (Number.isNaN(val) || val < 1) {
+            dbg.log(`Текущая частота тиков: ${simClock.tickRate} TPS (факт: ${simClock.actualTps} TPS, timeScale: x${simClock.timeScale})`, 'info');
+            return;
+        }
+        const clamped = THREE.MathUtils.clamp(Math.round(val), 5, 240);
+        simClock.tickRate = clamped;
+        simClock.fixedDt = 1.0 / clamped;
+        dbg.log(`Частота тиков установлена: ${clamped} TPS`, 'success');
+    });
+
+    dbg.registerCommand('timescale', 'Установить множитель скорости времени/тиков: timescale <0.1..50>', (args) => {
+        const val = parseFloat(args[0]);
+        if (Number.isNaN(val) || val <= 0) {
+            dbg.log(`Текущий множитель скорости времени: x${simClock.timeScale}`, 'info');
+            return;
+        }
+        const clamped = THREE.MathUtils.clamp(val, 0.05, 100.0);
+        simClock.timeScale = clamped;
+        syncTimeScaleUI(Math.min(20.0, clamped));
+        dbg.log(`Скорость времени (timeScale) = x${clamped}`, 'success');
+    });
+
+    dbg.registerCommand('spawn_ship', 'Вызвать космический корабль Valkyrie-MK1 рядом с игроком', () => {
+        const ctx = starSystem.activePlanet;
+        if (!ctx) return;
+        const pCenter = ctx.planetObj.transform.position;
+        const up = playerObj.transform.position.clone().sub(pCenter).normalize();
+        const ref = Math.abs(up.y) < 0.9 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0);
+        const tanU = new THREE.Vector3().crossVectors(ref, up).normalize();
+        const dir = up.multiplyScalar(ctx.planet.radius).addScaledVector(tanU, 14.0).normalize();
+        spaceship.placeOnPlanet(ctx, dir);
+        dbg.log(`Корабль ${spaceship.shipName} доставлен на поверхность ${ctx.name} (вход на [E])`, 'success');
     });
 
     dbg.registerCommand('lod_scale', 'Масштаб дистанций между уровнями LOD: lod_scale <0.3..3.0>', (args) => {

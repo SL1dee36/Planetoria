@@ -21,6 +21,7 @@ export class HudManager extends Component {
         this.gridCursor = options.gridCursor;
         this.playerObject = options.playerObject;
         this.playerBody = options.playerBody;
+        this.spaceship = options.spaceship ?? null;
         this.inventoryUI = options.inventoryUI;
 
         this.isStarMapOpen = false;
@@ -180,10 +181,17 @@ export class HudManager extends Component {
             `;
 
             const btn = document.createElement('button');
-            btn.textContent = isCurrent ? 'На поверхность' : 'Перелететь на планету';
+            const onShip = this.spaceship?.isPlayerOnBoard;
+            btn.textContent = onShip
+                ? (isCurrent ? 'Автопилот на орбиту' : 'Автопилот корабля (до 300 км/с)')
+                : (isCurrent ? 'На поверхность' : 'Перелететь на планету');
             btn.style.cssText = `margin-top:4px;padding:6px 10px;border-radius:6px;cursor:pointer;font-size:12px;font-weight:600;border:1px solid ${ctx.markerColor};background:rgba(15,23,42,0.85);color:#f1f5f9;`;
             btn.addEventListener('click', () => {
-                this.starSystem.teleportPlayerToPlanet(ctx);
+                if (onShip) {
+                    this.spaceship.setAutopilot(ctx);
+                } else {
+                    this.starSystem.teleportPlayerToPlanet(ctx);
+                }
                 this.closeStarMap();
             });
             card.appendChild(btn);

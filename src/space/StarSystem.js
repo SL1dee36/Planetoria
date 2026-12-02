@@ -50,6 +50,7 @@ export class StarSystem extends Component {
         this.playerBody = null;
         this.playerController = null;
         this.gridCursor = null;
+        this.spaceship = null;
 
         this._starGroup = null;
         this._starMesh = null;
@@ -333,11 +334,12 @@ export class StarSystem extends Component {
         return ctx;
     }
 
-    bindPlayer({ playerObject, playerBody, playerController, gridCursor }) {
+    bindPlayer({ playerObject, playerBody, playerController, gridCursor, spaceship }) {
         this.playerObject = playerObject;
         this.playerBody = playerBody;
         this.playerController = playerController;
         this.gridCursor = gridCursor;
+        this.spaceship = spaceship ?? null;
     }
 
     setActivePlanet(ctx, silent = false) {
@@ -497,6 +499,9 @@ export class StarSystem extends Component {
         this._tmpShift.set(dx, dy, dz);
         if (shiftPlayer && this.playerObject) {
             this.playerObject.transform.position.add(this._tmpShift);
+        }
+        if (this.spaceship) {
+            this.spaceship.shiftBy(this._tmpShift);
         }
         for (let i = 0; i < this.planets.length; i++) {
             const ctx = this.planets[i];

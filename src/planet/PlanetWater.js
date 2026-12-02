@@ -16,6 +16,8 @@ const WATER_VERTEX_SHADER = /* glsl */ `
 
     uniform float uTime;
     uniform vec3 uPlanetCenter;
+    uniform vec3 uShipWorldPos;
+    uniform float uShipWashStrength;
     uniform float uWaveHeight;
     uniform float uWaveFreq;
     uniform float uWaveSpeed;
@@ -31,6 +33,7 @@ const WATER_VERTEX_SHADER = /* glsl */ `
     varying float vWaterDepth;
     varying float vWaveCrest;
     varying float vEdgeFade;
+    varying float vShipWash;
 
     void evalGerstner(vec2 uv, float t, float ampScale, out float dispY, out vec2 dispXZ, out vec2 grad) {
         dispY = 0.0;
@@ -73,10 +76,41 @@ const WATER_VERTEX_SHADER = /* glsl */ `
         vec2 grad;
         evalGerstner(aWaveUV, uTime, depthAtten, dispY, dispXZ, grad);
 
-        vec3 displaced = position + n * dispY + tanU * dispXZ.x + tanV * dispXZ.y;
+        // Реактивная воронка и расхождение жидкости под низколетящим кораблём
+        float washFoam = 0.0;
+        vec3 washPush = vec3(0.0);
+        vec3 washGrad = vec3(0.0);
+        if (uShipWashStrength > 0.005 && aWaterDepth > 0.15) {
+            vec3 toVert = wp - uShipWorldPos;
+            // Проекция в касательной плоскости воды
+            vec3 tangOffset = toVert - n * dot(toVert, n);
+            float d2 = dot(tangOffset, tangOffset);
+            if (d2 < 1225.0) {
+                float dist = sqrt(d2);
+                vec3 outDir = dist > 0.05 ? (tangOffset / dist) : tanU;
+                float dip = -exp(-d2 / 52.0) * 2.4 * uShipWashStrength * clamp(aWaterDepth * 0.4, 0.0, 1.0);
+                float rim = exp(-pow(dist - 9.2, 2.0) / 16.0) * 0.82 * uShipWashStrength;
+                float ripples = sin(dist * 1.05 - uTime * 12.0) * exp(-d2 / 340.0) * 0.36 * uShipWashStrength;
+                dispY += dip + rim + ripples;
+
+                // Раздвигаем вершины наружу от центра реактивной струи
+                float pushOut = exp(-d2 / 75.0) * 1.65 * uShipWashStrength;
+                washPush = outDir * pushOut;
+
+                // Наклон нормали воронки для реалистичных бликов на стенках углубления
+                float slope = (dist / 26.0) * exp(-d2 / 52.0) * 2.4 * uShipWashStrength;
+                washGrad = outDir * slope;
+
+                // Кольцевая пена и рябь вокруг воронки
+                washFoam = (exp(-pow(dist - 8.5, 2.0) / 18.0) * 0.85
+                          + max(0.0, sin(dist * 1.15 - uTime * 12.0)) * exp(-d2 / 260.0) * 0.55) * uShipWashStrength;
+            }
+        }
+
+        vec3 displaced = position + n * dispY + tanU * dispXZ.x + tanV * dispXZ.y + washPush;
         vec4 finalWorld = modelMatrix * vec4(displaced, 1.0);
 
-        vec3 waveN = normalize(n - tanU * grad.x - tanV * grad.y);
+        vec3 waveN = normalize(n - tanU * grad.x - tanV * grad.y - washGrad);
 
         vWorldPos = finalWorld.xyz;
         vRadialNormal = n;
@@ -87,6 +121,7 @@ const WATER_VERTEX_SHADER = /* glsl */ `
         vWaterDepth = aWaterDepth;
         vWaveCrest = clamp(dispY / max(0.1, 1.9 * depthAtten * max(0.2, uWaveHeight)), -1.0, 1.0) * depthAtten;
         vEdgeFade = aEdgeFade;
+        vShipWash = washFoam;
 
         gl_Position = projectionMatrix * viewMatrix * finalWorld;
     }
@@ -113,6 +148,7 @@ const WATER_FRAGMENT_SHADER = /* glsl */ `
     varying float vWaterDepth;
     varying float vWaveCrest;
     varying float vEdgeFade;
+    varying float vShipWash;
 
     vec3 sampleWaterNormal(vec2 uv, float t, vec3 baseN, vec3 tU, vec3 tV) {
         float ts = t * uWaveSpeed;
@@ -203,7 +239,7 @@ const WATER_FRAGMENT_SHADER = /* glsl */ `
                          * smoothstep(0.55, 0.95, sin(safeDepth * 2.4 - uTime * 1.6 * uWaveSpeed + softWave * 3.0))
                          * 0.22;
         float crestFoam = smoothstep(0.72, 0.98, vWaveCrest) * 0.42;
-        float foam = clamp((contactFoam * 0.78 + gentleSurf * 1.25 + crestFoam) * uFoamAmount, 0.0, 0.85);
+        float foam = clamp((contactFoam * 0.78 + gentleSurf * 1.25 + crestFoam) * uFoamAmount + vShipWash, 0.0, 0.92);
 
         vec3 foamCol = vec3(0.96, 0.99, 1.0) * (ambient + ndotl * 0.85 * dayFactor);
         col = mix(col, foamCol, foam);
@@ -492,6 +528,8 @@ export class PlanetWater extends Component {
                 uTime: { value: 0 },
                 uSunDir: { value: this.sunDir },
                 uPlanetCenter: { value: this.planet.transform.position },
+                uShipWorldPos: { value: new THREE.Vector3() },
+                uShipWashStrength: { value: 0.0 },
                 uNormalMap: { value: normalMap },
                 uWaveHeight: { value: 1.0 },
                 uWaveFreq: { value: 1.0 },
@@ -513,6 +551,17 @@ export class PlanetWater extends Component {
         this._patchMesh.frustumCulled = false;
         this._patchMesh.renderOrder = 2;
         this.transform.add(this._patchMesh);
+    }
+
+    /**
+     * Обновляет позицию и силу реактивной струи корабля над поверхностью воды (0..1).
+     */
+    setShipWash(worldPos, strength) {
+        if (!this._patchMat) return;
+        if (worldPos) {
+            this._patchMat.uniforms.uShipWorldPos.value.copy(worldPos);
+        }
+        this._patchMat.uniforms.uShipWashStrength.value = strength;
     }
 
     /**

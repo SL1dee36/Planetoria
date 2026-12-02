@@ -24,6 +24,7 @@ export class PlayerController extends Component {
         this.cameraPitch = 0.0;
         this.body = null;
         this.debugEl = null;
+        this.inSpaceship = null;
 
         this._forward = new THREE.Vector3(0, 0, -1);
         this._right = new THREE.Vector3(1, 0, 0);
@@ -41,6 +42,10 @@ export class PlayerController extends Component {
 
     update(deltaTime) {
         if (!this.body) return;
+        if (this.inSpaceship) {
+            this._updateDebugHUD();
+            return;
+        }
 
         const input = this.engine.inputManager;
         const up = this.body.up;
