@@ -5,6 +5,7 @@
 import * as THREE from 'three';
 import { Component } from '../../kernel/lumina/index.js';
 import { ItemRegistry } from '../data/ItemRegistry.js';
+import { computeHorizonData, isAboveHorizon } from '../math/SphereMath.js';
 
 // Смещения (du, dv) в локальной сетке грани для rotationIndex 0, 1, 2, 3 (направление -Z)
 const DIR_OFFSETS = [
@@ -160,6 +161,15 @@ export class ConveyorSystem extends Component {
         const camera = this.engine?.renderer?.camera;
         if (!camera || !this._itemMesh) return;
 
+        const planet = this.grid.planet;
+        const planetPos = planet.transform.position;
+        if (!this._tmpCamDir) this._tmpCamDir = new THREE.Vector3();
+        const { camDist, horizonCos } = computeHorizonData(camera.position, planetPos, planet.radius, 0.06, this._tmpCamDir);
+        if (camDist > planet.radius + this.renderDistance + 180.0) {
+            if (this._itemMesh.count !== 0) this._itemMesh.count = 0;
+            return;
+        }
+
         const maxDistSq = this.renderDistance * this.renderDistance;
         const camPos = camera.position;
         let count = 0;
@@ -167,6 +177,7 @@ export class ConveyorSystem extends Component {
         for (const belt of this.buildingManager.buildings.values()) {
             if (belt.typeId !== 'conveyor' || !belt.beltItems || belt.beltItems.length === 0) continue;
             if (belt.worldPos.distanceToSquared(camPos) > maxDistSq) continue;
+            if (!isAboveHorizon(belt.worldPos, planetPos, this._tmpCamDir, horizonCos)) continue;
 
             // Локальный базис конвейера: -Z (вперёд), +X (вправо), +Y (вверх)
             this._tmpForward.set(0, 0, -1).applyQuaternion(belt.quaternion);

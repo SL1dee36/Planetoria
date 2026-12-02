@@ -7,6 +7,7 @@ import * as THREE from 'three';
 import { Component } from '../../kernel/lumina/index.js';
 import { ItemRegistry } from '../data/ItemRegistry.js';
 import { Noise3D } from '../math/Noise3D.js';
+import { computeHorizonData, isAboveHorizon } from '../math/SphereMath.js';
 import { createOreRockTexture } from '../factory/ProceduralTextures.js';
 
 const PATCH_RESOURCE_TYPES = ['iron_ore', 'copper_ore', 'coal', 'stone'];
@@ -54,7 +55,9 @@ export class ResourceField extends Component {
 
         this._tmpMatrix = new THREE.Matrix4();
         this._tmpDir = new THREE.Vector3();
+        this._tmpCamDir = new THREE.Vector3();
         this._tmpColor = new THREE.Color();
+        this._isFarHidden = false;
     }
 
     start() {
@@ -66,13 +69,28 @@ export class ResourceField extends Component {
         const camera = this.engine?.renderer?.camera;
         if (!camera || !this._rockMesh || !this._crystalMesh) return;
 
+        const planetPos = this.planet.transform.position;
+        const { camDist, horizonCos } = computeHorizonData(camera.position, planetPos, this.planet.radius, 0.06, this._tmpCamDir);
+        if (camDist > this.planet.radius + this.renderDistance + 220.0) {
+            if (!this._isFarHidden) {
+                this._isFarHidden = true;
+                this._rockMesh.count = 0;
+                this._crystalMesh.count = 0;
+            }
+            return;
+        }
+        if (this._isFarHidden) {
+            this._isFarHidden = false;
+            this._dirty = true;
+        }
+
         if (!this._dirty && camera.position.distanceToSquared(this._lastUpdatePos) < 144) {
             return;
         }
 
         this._lastUpdatePos.copy(camera.position);
         this._dirty = false;
-        this._rebuildVisibleInstances(camera.position);
+        this._rebuildVisibleInstances(camera.position, planetPos, horizonCos);
     }
 
     getDepositAt(cellId) {
@@ -392,7 +410,7 @@ export class ResourceField extends Component {
         this.transform.add(this._crystalMesh);
     }
 
-    _rebuildVisibleInstances(camPos) {
+    _rebuildVisibleInstances(camPos, planetPos, horizonCos) {
         const maxDistSq = this.renderDistance * this.renderDistance;
 
         const fillMesh = (mesh, list, maxCap) => {
@@ -401,6 +419,7 @@ export class ResourceField extends Component {
                 if (count >= maxCap) break;
                 const prop = list[i];
                 if (prop.worldPos.distanceToSquared(camPos) > maxDistSq) continue;
+                if (!isAboveHorizon(prop.worldPos, planetPos, this._tmpCamDir, horizonCos)) continue;
 
                 this._tmpMatrix.compose(prop.worldPos, prop.quaternion, prop.scale);
                 mesh.setMatrixAt(count, this._tmpMatrix);

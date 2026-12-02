@@ -82,21 +82,81 @@
             color: #7cc4ff;
             font-weight: bold;
         }
+        #hud-telemetry {
+            position: fixed;
+            top: 14px;
+            right: 14px;
+            width: 280px;
+            padding: 10px 14px;
+            background: rgba(10, 16, 28, 0.78);
+            border: 1px solid rgba(56, 189, 248, 0.30);
+            border-radius: 8px;
+            backdrop-filter: blur(6px);
+            font-size: 12px;
+            line-height: 1.5;
+            pointer-events: none;
+            user-select: none;
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+        }
+        .power-bar-track {
+            width: 100%;
+            height: 7px;
+            background: rgba(30, 41, 59, 0.9);
+            border-radius: 4px;
+            overflow: hidden;
+            border: 1px solid rgba(100, 116, 139, 0.35);
+        }
+        #hud-power-fill {
+            height: 100%;
+            width: 0%;
+            background: #22c55e;
+            transition: width 0.2s ease, background-color 0.2s ease;
+        }
+        #hover-tooltip {
+            position: fixed;
+            top: calc(50% + 22px);
+            left: 50%;
+            transform: translateX(-50%);
+            min-width: 190px;
+            padding: 8px 12px;
+            background: rgba(8, 14, 26, 0.88);
+            border: 1px solid rgba(56, 189, 248, 0.42);
+            border-radius: 7px;
+            backdrop-filter: blur(6px);
+            font-size: 12px;
+            line-height: 1.45;
+            pointer-events: none;
+            user-select: none;
+            display: none;
+            z-index: 12;
+        }
     </style>
 </head>
 <body>
     <canvas id="gameCanvas"></canvas>
     <div id="crosshair"></div>
+    <div id="hover-tooltip"></div>
     <div id="hotbar"></div>
     <div id="hud-overlay">
-        <div><strong>Planetoria</strong> — Шаг 8 (v0.8.0): Звёздная система, перелёты и ракетная логистика</div>
-        <div>ЛКМ — построить | ПКМ — снести | R — поворот | 1-0 — выбор | E — инспектор | Tab — инвентарь | F — космос-ранец | ~ — консоль</div>
+        <div><strong>Planetoria</strong> — Шаг 9 (v0.9.0 MVP): Звёздная фабрика</div>
+        <div>ЛКМ — построить | ПКМ — снести | R — поворот | 1-0 — выбор | E — инспектор | Tab — инвентарь | F — ранец | M — карта | ~ — консоль</div>
         <div id="debug-coords">Координаты: —</div>
         <div id="debug-grid">Сетка: —</div>
         <div id="debug-sim">Симуляция: Tick #0 | 30 TPS</div>
-        <div id="debug-power">Энергия: 0 / 0 кВт (Запитка: 0%)</div>
+        <div id="debug-power" style="display:none;"></div>
         <div id="debug-inv">Инвентарь: пусто</div>
         <div id="debug-building"></div>
+    </div>
+    <div id="hud-telemetry">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+            <strong style="color:#38bdf8;font-size:11px;letter-spacing:0.6px;">ЭНЕРГОСЕТЬ И ЛОГИСТИКА</strong>
+        </div>
+        <div class="power-bar-track"><div id="hud-power-fill"></div></div>
+        <div id="hud-power-text" style="color:#e2e8f0;">0 / 0 кВт (0%)</div>
+        <div id="hud-logistics-text" style="color:#94a3b8;">Постройки: 0 | Дроны: 0 | Ракеты: 0</div>
+        <div id="hud-perf-text" style="color:#64748b;font-size:11px;border-top:1px solid rgba(51,65,85,0.5);padding-top:4px;">FPS: 60 | Симуляция: 30 TPS | Карта: [M]</div>
     </div>
 
     <script type="importmap">

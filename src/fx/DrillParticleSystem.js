@@ -102,6 +102,17 @@ export class DrillParticleSystem extends Component {
         const camera = this.engine?.renderer?.camera;
         if (!camera || !this._chipMesh || !this._dustMesh) return;
 
+        // Ранний выход, если камера далеко от этой планеты (экономит CPU на других планетах)
+        const planet = this.buildingManager?.grid?.planet;
+        if (planet) {
+            const camDist = camera.position.distanceTo(planet.transform.position);
+            if (camDist > planet.radius + this.renderDistance + 120.0) {
+                if (this._chipMesh.count !== 0) this._chipMesh.count = 0;
+                if (this._dustMesh.count !== 0) this._dustMesh.count = 0;
+                return;
+            }
+        }
+
         const simActive = !this.simClock || !this.simClock.isPaused;
         const dt = simActive ? Math.min(deltaTime, 0.05) * (this.simClock ? this.simClock.timeScale : 1.0) : 0;
 

@@ -15,6 +15,7 @@ export const CUBE_FACES = [
 ];
 
 const _tmpDeltaQuat = new THREE.Quaternion();
+const _tmpTargetQuat = new THREE.Quaternion();
 const _tmpCurrentUp = new THREE.Vector3();
 const _localUp = new THREE.Vector3(0, 1, 0);
 
@@ -56,9 +57,44 @@ export function alignQuaternionToUp(currentQuat, targetUp, slerpFactor = 1.0) {
     if (slerpFactor >= 1.0) {
         currentQuat.premultiply(_tmpDeltaQuat).normalize();
     } else {
-        const targetQuat = _tmpDeltaQuat.clone().multiply(currentQuat).normalize();
-        currentQuat.slerp(targetQuat, slerpFactor);
+        _tmpTargetQuat.copy(_tmpDeltaQuat).multiply(currentQuat).normalize();
+        currentQuat.slerp(_tmpTargetQuat, slerpFactor);
     }
+}
+
+/**
+ * Вычисляет направление камеры от центра планеты и косинус угла горизонта (Horizon Culling).
+ * @param {THREE.Vector3} camPos
+ * @param {THREE.Vector3} planetPos
+ * @param {number} planetRadius
+ * @param {number} marginCos - Запас косинуса под высокие здания/горы (например 0.08).
+ * @param {THREE.Vector3} outCamDir
+ * @returns {{ camDist: number, horizonCos: number }}
+ */
+export function computeHorizonData(camPos, planetPos, planetRadius, marginCos, outCamDir) {
+    outCamDir.subVectors(camPos, planetPos);
+    const camDist = outCamDir.length();
+    if (camDist > 1e-4) {
+        outCamDir.divideScalar(camDist);
+    } else {
+        outCamDir.set(0, 1, 0);
+    }
+    const ratio = planetRadius / Math.max(planetRadius, camDist);
+    // cos(arccos(R/d)) = R/d; с запасом marginCos чтобы не обрезать верхушки башен на линии горизонта
+    const horizonCos = Math.max(-1.0, ratio - marginCos);
+    return { camDist, horizonCos };
+}
+
+/**
+ * Проверяет без аллокаций, находится ли мировая точка worldPos выше горизонта сферы планеты.
+ */
+export function isAboveHorizon(worldPos, planetPos, camDir, horizonCos) {
+    const dx = worldPos.x - planetPos.x;
+    const dy = worldPos.y - planetPos.y;
+    const dz = worldPos.z - planetPos.z;
+    const invLen = 1.0 / Math.max(1e-5, Math.sqrt(dx * dx + dy * dy + dz * dz));
+    const dot = (dx * camDir.x + dy * camDir.y + dz * camDir.z) * invLen;
+    return dot >= horizonCos;
 }
 
 /**

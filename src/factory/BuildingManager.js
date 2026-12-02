@@ -7,6 +7,7 @@ import { Component } from '../../kernel/lumina/index.js';
 import { BUILDINGS, BuildingRegistry } from '../data/BuildingRegistry.js';
 import { BuildingInstance } from './BuildingInstance.js';
 import { createBuildingGeometry } from './BuildingModels.js';
+import { computeHorizonData, isAboveHorizon } from '../math/SphereMath.js';
 import {
     createIndustrialMetalTexture,
     createConveyorBeltTexture,
@@ -40,7 +41,9 @@ export class BuildingManager extends Component {
         this._glowPhase = 0;
 
         this._dirty = true;
+        this._isFarHidden = false;
         this._lastCamPos = new THREE.Vector3(Infinity, Infinity, Infinity);
+        this._tmpCamDir = new THREE.Vector3();
         this._tmpMatrix = new THREE.Matrix4();
         this._tmpScale = new THREE.Vector3(1, 1, 1);
         this._tmpDrillPos = new THREE.Vector3();
@@ -92,6 +95,25 @@ export class BuildingManager extends Component {
         const camera = this.engine?.renderer?.camera;
         if (!camera) return;
 
+        // Ранний выход для дальних планет (экономим CPU/GPU, когда камера на другой планете)
+        const planet = this.grid.planet;
+        const planetPos = planet.transform.position;
+        const { camDist, horizonCos } = computeHorizonData(camera.position, planetPos, planet.radius, 0.08, this._tmpCamDir);
+        if (camDist > planet.radius + this.renderDistance + 220.0) {
+            if (!this._isFarHidden) {
+                this._isFarHidden = true;
+                for (const mesh of this._meshesByType.values()) mesh.count = 0;
+                if (this._portMesh) this._portMesh.count = 0;
+                if (this._minerDrillMesh) this._minerDrillMesh.count = 0;
+                if (this._smelterGlowMesh) this._smelterGlowMesh.count = 0;
+            }
+            return;
+        }
+        if (this._isFarHidden) {
+            this._isFarHidden = false;
+            this._dirty = true;
+        }
+
         // Анимация вращения режущих коронок работающих буров и пульсация топок плавилен
         if (this._minerDrillMesh) {
             this._updateMinerDrills(camera.position, simActive ? dt * scale : 0);
@@ -106,7 +128,7 @@ export class BuildingManager extends Component {
 
         this._lastCamPos.copy(camera.position);
         this._dirty = false;
-        this._rebuildVisibleInstances(camera.position);
+        this._rebuildVisibleInstances(camera.position, planetPos, horizonCos);
     }
 
     _updateMinerDrills(camPos, dt) {
@@ -489,7 +511,7 @@ export class BuildingManager extends Component {
         this.transform.add(this._smelterGlowMesh);
     }
 
-    _rebuildVisibleInstances(camPos) {
+    _rebuildVisibleInstances(camPos, planetPos, horizonCos) {
         const maxDistSq = this.renderDistance * this.renderDistance;
 
         for (const typeId of this._typeCounts.keys()) {
@@ -499,6 +521,7 @@ export class BuildingManager extends Component {
 
         for (const building of this.buildings.values()) {
             if (building.worldPos.distanceToSquared(camPos) > maxDistSq) continue;
+            if (!isAboveHorizon(building.worldPos, planetPos, this._tmpCamDir, horizonCos)) continue;
 
             const meshKey = building.typeId === 'conveyor'
                 ? (building.conveyorShape ?? 'conveyor')

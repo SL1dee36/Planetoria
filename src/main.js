@@ -12,6 +12,7 @@ import { ItemRegistry } from './data/ItemRegistry.js';
 import { RecipeRegistry } from './data/RecipeRegistry.js';
 import { PlayerInventory } from './player/PlayerInventory.js';
 import { InventoryUI } from './ui/InventoryUI.js';
+import { HudManager } from './ui/HudManager.js';
 import { StarSystem } from './space/StarSystem.js';
 import { RocketLogisticsSystem } from './space/RocketLogisticsSystem.js';
 
@@ -205,6 +206,18 @@ starSystem.bindPlayer({
     gridCursor
 });
 starSystem.setActivePlanet(terraCtx, true);
+
+const hudObj = new GameObject('HudManager');
+hudObj.addComponent(HudManager, {
+    starSystem,
+    rocketSystem,
+    simClock,
+    gridCursor,
+    playerObject: playerObj,
+    playerBody,
+    inventoryUI
+});
+engine.addGameObject(hudObj);
 
 // 8. Дебаг-меню и команды консоли (~ / Backquote)
 {

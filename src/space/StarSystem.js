@@ -385,7 +385,9 @@ export class StarSystem extends Component {
                     rf._crystalProps[i].worldPos.add(delta);
                 }
             }
-            rf._dirty = true;
+            if (!ctx.planet._isFarMode) {
+                rf._dirty = true;
+            }
         }
 
         // Сдвигаем постройки и провода ЛЭП

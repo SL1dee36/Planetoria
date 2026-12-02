@@ -183,8 +183,9 @@ export class GridCursor extends Component {
                 ? rayBuilding.worldPos.distanceTo(refPos) <= this.raycaster.maxDistance
                 : hit?.inRange
         );
+        this.hoveredBuilding = canInteract ? hoveredBuilding : null;
 
-        // Взаимодействие со зданием (E — открыть инвентарь здания, F — сменить рецепт)
+        // Взаимодействие со зданием (E — открыть инспектор здания, G — сменить рецепт)
         if (canInteract && input.isPointerLocked()) {
             if (input.wasKeyJustPressed('KeyE')) {
                 if (this.inventoryUI) {
@@ -193,7 +194,7 @@ export class GridCursor extends Component {
                     this._interactWithBuilding(hoveredBuilding);
                 }
             }
-            if (input.wasKeyJustPressed('KeyF')) {
+            if (input.wasKeyJustPressed('KeyG')) {
                 hoveredBuilding.cycleRecipe();
             }
         }
