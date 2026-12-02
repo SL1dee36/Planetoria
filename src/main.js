@@ -180,6 +180,7 @@ playerObj.transform.position
 const playerBody = playerObj.addComponent(SphericalBody, {
     planet: terraCtx.planet,
     buildingManager: terraCtx.buildingManager,
+    splineConveyorSystem: terraCtx.splineConveyorSystem,
     groundOffset: 0.95,
     friction: 0.22
 });
@@ -203,6 +204,7 @@ const gridCursor = cursorObj.addComponent(GridCursor, {
     playerObject: playerObj,
     resourceField: terraCtx.resourceField,
     buildingManager: terraCtx.buildingManager,
+    splineConveyorSystem: terraCtx.splineConveyorSystem,
     inventory: playerInventory,
     inventoryUI
 });

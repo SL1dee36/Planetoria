@@ -21,6 +21,7 @@ export class GridCursor extends Component {
         this.playerObject = options.playerObject ?? null;
         this.resourceField = options.resourceField ?? null;
         this.buildingManager = options.buildingManager ?? null;
+        this.splineConveyorSystem = options.splineConveyorSystem ?? null;
         this.inventory = options.inventory ?? null;
         this.inventoryUI = options.inventoryUI ?? null;
 
@@ -29,6 +30,7 @@ export class GridCursor extends Component {
         this.rotationIndex = 0; // 0..3 (кратно 90° вокруг нормали сферы)
         this.currentHit = null;
         this._lastDraggedBeltCell = null;
+        this._splineStartAnchor = null;
 
         this._cellFrameMesh = null;
         this._ghostGroup = null;
@@ -81,6 +83,16 @@ export class GridCursor extends Component {
             const geo = this._ghostGeometries.get(typeId);
             if (geo) this._ghostBodyMesh.geometry = geo;
         }
+        if (HOTBAR_BUILDINGS[this.selectedSlot] !== 'conveyor') {
+            this._cancelSplineBuild();
+        }
+    }
+
+    _cancelSplineBuild() {
+        this._splineStartAnchor = null;
+        if (this.splineConveyorSystem) {
+            this.splineConveyorSystem.clearPreview();
+        }
     }
 
     _createVisuals() {
@@ -124,10 +136,12 @@ export class GridCursor extends Component {
      */
     setPlanetContext(ctx) {
         if (!ctx) return;
+        this._cancelSplineBuild();
         this.grid = ctx.grid;
         this.raycaster = ctx.raycaster;
         this.resourceField = ctx.resourceField;
         this.buildingManager = ctx.buildingManager;
+        this.splineConveyorSystem = ctx.splineConveyorSystem ?? null;
         if (this.inventoryUI) {
             this.inventoryUI.powerGrid = ctx.powerGrid;
             if (this.inventoryUI.isOpen) {
@@ -199,6 +213,14 @@ export class GridCursor extends Component {
             }
         }
 
+        const selectedTypeId = HOTBAR_BUILDINGS[this.selectedSlot];
+
+        // Режим свободных 3D-сплайновых конвейеров (2 клика: старт/порт -> конец/порт)
+        if (selectedTypeId === 'conveyor' && this.splineConveyorSystem) {
+            this._updateSplineConveyorBuild(camera, input, hit, hoveredBuilding, refPos);
+            return;
+        }
+
         if (!this.isBuildMode || (!hit && !hoveredBuilding)) {
             this.transform.visible = false;
             this._updateHUD(hit, hoveredBuilding, false);
@@ -222,7 +244,6 @@ export class GridCursor extends Component {
         this.transform.position.copy(this._tmpPos);
         this.transform.quaternion.copy(this._tmpQuat);
 
-        const selectedTypeId = HOTBAR_BUILDINGS[this.selectedSlot];
         const canPlaceHere = inRange && this.buildingManager
             ? this.buildingManager.canPlace(selectedTypeId, activeCell.cellId)
             : inRange;
@@ -236,24 +257,131 @@ export class GridCursor extends Component {
         this._ghostMat.emissive.setHex(emissiveHex);
         this._frameMat.color.setHex(hoveredBuilding ? 0xfacc15 : colorHex);
 
-        // Строительство (ЛКМ) и снос (ПКМ)
-        if (input.isPointerLocked() && this.buildingManager && inRange) {
-            if (selectedTypeId === 'conveyor' && input.isMouseButtonDown(0)) {
-                this._handleConveyorDragBuild(activeCell, canPlaceHere);
-            } else {
-                this._lastDraggedBeltCell = null;
-                if (input.wasMouseButtonJustPressed(0) && canPlaceHere) {
-                    this.buildingManager.placeBuilding(selectedTypeId, activeCell, this.rotationIndex);
+        // Строительство (ЛКМ) и снос (ПКМ — постройка или сплайновый конвейер)
+        if (input.isPointerLocked() && this.buildingManager) {
+            if (inRange && input.wasMouseButtonJustPressed(0) && canPlaceHere) {
+                this.buildingManager.placeBuilding(selectedTypeId, activeCell, this.rotationIndex);
+            }
+            if (input.wasMouseButtonJustPressed(2)) {
+                if (hoveredBuilding && inRange) {
+                    this.buildingManager.removeBuilding(hoveredBuilding.cellId);
+                } else if (this.splineConveyorSystem) {
+                    const hitSpline = this.splineConveyorSystem.raycastSpline(camera, 42.0);
+                    if (hitSpline) this.splineConveyorSystem.removeSpline(hitSpline);
                 }
             }
-            if (input.wasMouseButtonJustPressed(2) && hoveredBuilding) {
-                this.buildingManager.removeBuilding(hoveredBuilding.cellId);
-            }
-        } else {
-            this._lastDraggedBeltCell = null;
         }
 
         this._updateHUD(hit, hoveredBuilding, canPlaceHere);
+    }
+
+    /**
+     * 2-кликовое строительство свободных 3D-сплайновых конвейеров с авто-привязкой к портам зданий.
+     */
+    _updateSplineConveyorBuild(camera, input, hit, hoveredBuilding, refPos) {
+        const spl = this.splineConveyorSystem;
+        if (!this.isBuildMode) {
+            this._cancelSplineBuild();
+            this.transform.visible = false;
+            return;
+        }
+
+        // Определяем точку под прицелом (на поверхности или на здании)
+        let aimPoint = hit?.point ? hit.point.clone() : null;
+        if (hoveredBuilding && !aimPoint) {
+            aimPoint = hoveredBuilding.worldPos.clone();
+        }
+        if (!aimPoint) {
+            spl.clearPreview();
+            this.transform.visible = false;
+            return;
+        }
+
+        const planetPos = this.grid.planet.transform.position;
+        const up = aimPoint.clone().sub(planetPos).normalize();
+        const mode = this._splineStartAnchor ? 'end' : 'start';
+
+        // Авто-привязка к порту здания или свободному концу существующего сплайна
+        let anchor = spl.findSnapAnchor(aimPoint, mode, 3.8);
+        if (!anchor && hoveredBuilding) {
+            const pType = mode === 'start' ? 'output' : 'input';
+            const port = spl.getBuildingPort(hoveredBuilding, pType);
+            anchor = { ...port, kind: mode === 'start' ? 'building_out' : 'building_in' };
+        }
+        if (!anchor) {
+            const surfR = this.grid.planet.getSurfaceRadiusAt(up);
+            const pos = planetPos.clone().addScaledVector(up, surfR + 0.68);
+            anchor = { pos, tangent: null, up, kind: 'ground' };
+        }
+
+        // Рисуем рамку-маркер в точке привязки
+        this.transform.visible = true;
+        this._ghostGroup.visible = false;
+        this.transform.position.copy(anchor.pos);
+        this._tmpQuat.setFromUnitVectors(new THREE.Vector3(0, 1, 0), anchor.up);
+        this.transform.quaternion.copy(this._tmpQuat);
+        this._frameMat.color.setHex(anchor.kind !== 'ground' ? 0x4ade80 : 0x38bdf8);
+
+        let preview = null;
+        if (this._splineStartAnchor) {
+            // Синхронизируем стартовый якорь с текущим орбитальным положением планеты (чтобы превью не "уезжало"!)
+            if (this._splineStartAnchor.localPos) {
+                this._splineStartAnchor.pos.copy(planetPos).add(this._splineStartAnchor.localPos);
+            }
+            preview = spl.updatePreview(this._splineStartAnchor, anchor);
+            if (this._debugGridEl) {
+                const lenStr = preview ? `${preview.length.toFixed(1)} м` : '—';
+                const status = preview?.valid ? 'ЛКМ — проложить | ПКМ — отмена' : (preview?.reason ?? 'Некорректная трасса');
+                this._debugGridEl.textContent = `Сплайн-конвейер: ${lenStr} | ${status}`;
+            }
+        } else {
+            spl.clearPreview();
+            if (this._debugGridEl) {
+                const snapText = anchor.kind === 'building_out'
+                    ? 'Привязка к выходу здания'
+                    : (anchor.kind === 'spline_end' ? 'Продолжение конвейера' : 'Точка на поверхности');
+                this._debugGridEl.textContent = `Сплайн-конвейер (старт): ${snapText} | ЛКМ — начать | ПКМ — снести`;
+            }
+        }
+
+        if (!input.isPointerLocked()) return;
+
+        if (input.wasMouseButtonJustPressed(2)) {
+            if (this._splineStartAnchor) {
+                this._cancelSplineBuild();
+            } else {
+                const hitSpline = spl.raycastSpline(camera, 42.0);
+                if (hitSpline) {
+                    spl.removeSpline(hitSpline);
+                } else if (hoveredBuilding) {
+                    this.buildingManager.removeBuilding(hoveredBuilding.cellId);
+                }
+            }
+            return;
+        }
+
+        if (input.wasMouseButtonJustPressed(0)) {
+            if (!this._splineStartAnchor) {
+                anchor.localPos = anchor.pos.clone().sub(planetPos);
+                this._splineStartAnchor = anchor;
+            } else if (preview?.valid) {
+                const placed = spl.placeSpline(this._splineStartAnchor, anchor);
+                if (placed && anchor.kind === 'ground') {
+                    // Цепочка: сразу продолжаем следующий пролёт от конца только что построенного сплайна
+                    const last = placed.samples[placed.samples.length - 1];
+                    this._splineStartAnchor = {
+                        pos: last.pos.clone(),
+                        localPos: last.pos.clone().sub(planetPos),
+                        tangent: last.tangent.clone(),
+                        up: last.up.clone(),
+                        spline: placed,
+                        kind: 'spline_end'
+                    };
+                } else {
+                    this._cancelSplineBuild();
+                }
+            }
+        }
     }
 
     /**

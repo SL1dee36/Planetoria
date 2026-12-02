@@ -16,6 +16,7 @@ export class SphericalBody extends Component {
         super(gameObject);
         this.planet = options.planet ?? null;
         this.buildingManager = options.buildingManager ?? null;
+        this.splineConveyorSystem = options.splineConveyorSystem ?? null;
         this.playerRadius = options.playerRadius ?? 0.5;
         this.groundOffset = options.groundOffset ?? 1.0;
         this.friction = options.friction ?? 0.22;
@@ -25,6 +26,7 @@ export class SphericalBody extends Component {
         this.noclip = options.noclip ?? false;
         this.spaceFlight = false;
         this._justJumped = false;
+        this._onStructure = false;
 
         this.velocity = new THREE.Vector3();
         this.isGrounded = false;
@@ -55,6 +57,8 @@ export class SphericalBody extends Component {
         const pos = this.transform.position;
         const planetPos = this.planet.transform.position;
         const wasGrounded = this.isGrounded;
+        const wasOnStructure = this._onStructure;
+        this._onStructure = false;
 
         // 1. Вектор "вверх" от центра планеты
         this.up.subVectors(pos, planetPos);
@@ -168,8 +172,8 @@ export class SphericalBody extends Component {
 
         const vRadAfter = this.velocity.dot(this.up);
 
-        // Приземление или удержание на склоне (без подлёта на гребнях!)
-        const isWithinSnap = wasGrounded && !this._justJumped && vRadAfter <= 1.2 && (currentDist - targetRadius) <= this.groundSnapDistance;
+        // Приземление или удержание на склоне (не сдёргиваем вниз, если игрок стоит на конвейере/крыше!)
+        const isWithinSnap = wasGrounded && !wasOnStructure && !this._justJumped && vRadAfter <= 1.2 && (currentDist - targetRadius) <= this.groundSnapDistance;
 
         if (currentDist <= targetRadius || isWithinSnap) {
             pos.copy(planetPos).addScaledVector(this.up, targetRadius);
@@ -192,9 +196,76 @@ export class SphericalBody extends Component {
         if (this.buildingManager) {
             this._resolveBuildingCollisions(pos, dt);
         }
+        if (this.splineConveyorSystem) {
+            this._resolveSplineConveyorCollisions(pos, dt);
+        }
 
         // 7. Выравнивание локальной оси +Y объекта по нормали сферы (плавно в воздухе, мгновенно на земле)
         alignQuaternionToUp(this.transform.quaternion, this.up, this.isGrounded ? 1.0 : 0.15);
+    }
+
+    _resolveSplineConveyorCollisions(pos, dt) {
+        const splines = this.splineConveyorSystem.splines;
+        if (!splines || splines.length === 0) return;
+
+        const halfWidth = 0.72 + this.playerRadius * 0.65;
+        const halfWidthSq = halfWidth * halfWidth;
+        const beltCarrySpeed = 3.2;
+
+        for (let i = 0; i < splines.length; i++) {
+            const s = splines[i];
+            const samples = s.samples;
+            if (samples.length < 2) continue;
+
+            // Быстрое отсечение по расстоянию до середины сплайна
+            const mid = samples[samples.length >> 1].pos;
+            const maxReach = s.length * 0.55 + 4.0;
+            if (pos.distanceToSquared(mid) > maxReach * maxReach) continue;
+
+            // Ищем ближайшую точку на сэмплах сплайна
+            let bestSample = null;
+            let bestDistSq = Infinity;
+            for (let k = 0; k < samples.length; k++) {
+                const d2 = pos.distanceToSquared(samples[k].pos);
+                if (d2 < bestDistSq) {
+                    bestDistSq = d2;
+                    bestSample = samples[k];
+                }
+            }
+            if (!bestSample || bestDistSq > 9.0) continue;
+
+            this._tmpDelta.subVectors(pos, bestSample.pos);
+            const relUp = this._tmpDelta.dot(bestSample.up);
+            const relRight = this._tmpDelta.dot(bestSample.right);
+
+            if (Math.abs(relRight) > halfWidth) continue;
+
+            const feetY = relUp - this.groundOffset;
+            const headY = relUp + this.groundOffset;
+            const beltTopY = 0.14;
+            const beltBotY = -0.22;
+
+            if (feetY > beltTopY + 0.18 || headY < beltBotY) continue;
+
+            const vRad = this.velocity.dot(this.up);
+            // Игрок стоит / зашагивает на полотно сплайна (допускаем шаг вверх с земли на невысокую ленту)
+            if (feetY >= -0.82 && vRad <= 2.2) {
+                pos.addScaledVector(bestSample.up, (beltTopY - feetY));
+                if (vRad < 0) {
+                    this.velocity.addScaledVector(this.up, -vRad);
+                }
+                this.isGrounded = true;
+                this._onStructure = true;
+
+                // Плавный перенос игрока вдоль направления движения ленты
+                pos.addScaledVector(bestSample.tangent, beltCarrySpeed * dt);
+            } else {
+                // Боковая коллизия с бортиком (если лента высоко на опорах)
+                const sign = relRight >= 0 ? 1 : -1;
+                const push = (halfWidth - Math.abs(relRight)) * sign;
+                pos.addScaledVector(bestSample.right, push);
+            }
+        }
     }
 
     _resolveBuildingCollisions(pos, dt) {

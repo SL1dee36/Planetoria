@@ -203,18 +203,7 @@ export class Planet extends Component {
                 );
         };
 
-        // Базовая сфера-подложка чуть ниже минимального рельефа, чтобы не было просветов на горизонте
-        const coreGeo = new THREE.SphereGeometry(this.radius - this.heightAmplitude - 2.0, 64, 48);
-        const coreMat = new THREE.MeshStandardMaterial({
-            color: this.preset === 'volcanic' ? 0x2a1410 : (this.preset === 'cryo' ? 0x102238 : 0x1b2638),
-            roughness: 0.95,
-            metalness: 0.05
-        });
-        this.coreMesh = new THREE.Mesh(coreGeo, coreMat);
-        this.coreMesh.receiveShadow = true;
-        this.transform.add(this.coreMesh);
-
-        // Дальний орбитальный LOD-меш планеты (рельеф + биомы для вида из космоса и с соседних планет)
+        // Дальний орбитальный LOD-меш планеты (для вида из космоса и с соседних планет)
         this._buildFarOrbitalMesh();
     }
 
@@ -254,8 +243,8 @@ export class Planet extends Component {
         this._farMesh.visible = true;
         this.transform.add(this._farMesh);
 
-        // Атмосферная оболочка: небо + дымка горизонта с поверхности И сияющее гало из космоса
-        const atmoGeo = new THREE.SphereGeometry(this.radius * 1.12, 48, 36);
+        // Оптимизированная равномерная атмосферная оболочка (Icosahedron detail=3: 1280 тр. без сгущения на полюсах)
+        const atmoGeo = new THREE.IcosahedronGeometry(this.radius * 1.12, 3);
         const atmoColor = new THREE.Color(this.atmosphereColor);
         const atmoMat = new THREE.ShaderMaterial({
             uniforms: {
@@ -346,9 +335,6 @@ export class Planet extends Component {
         }
         if (this._atmoMesh) {
             this._atmoMesh.visible = true;
-        }
-        if (this.coreMesh) {
-            this.coreMesh.visible = !shouldBeFar;
         }
         if (shouldBeFar) {
             if (!this._isFarMode) {

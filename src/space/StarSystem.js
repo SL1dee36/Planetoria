@@ -13,6 +13,7 @@ import { ResourceField } from '../planet/ResourceField.js';
 import { BuildingManager } from '../factory/BuildingManager.js';
 import { PowerGrid } from '../factory/PowerGrid.js';
 import { ConveyorSystem } from '../factory/ConveyorSystem.js';
+import { SplineConveyorSystem } from '../factory/SplineConveyorSystem.js';
 import { InserterSystem } from '../factory/InserterSystem.js';
 import { DroneLogisticsSystem } from '../factory/DroneLogisticsSystem.js';
 import { DrillParticleSystem } from '../fx/DrillParticleSystem.js';
@@ -234,6 +235,15 @@ export class StarSystem extends Component {
         });
         this.engine.addGameObject(conveyorObj);
 
+        const splineConvObj = new GameObject(`SplineConveyorSystem_${cfg.id}`);
+        const splineConveyorSystem = splineConvObj.addComponent(SplineConveyorSystem, {
+            planet,
+            buildingManager,
+            simClock: this.simClock,
+            renderDistance: 260
+        });
+        this.engine.addGameObject(splineConvObj);
+
         const inserterObj = new GameObject(`InserterSystem_${cfg.id}`);
         const inserterSystem = inserterObj.addComponent(InserterSystem, {
             grid,
@@ -277,6 +287,7 @@ export class StarSystem extends Component {
             buildingManager,
             powerGrid,
             conveyorSystem,
+            splineConveyorSystem,
             inserterSystem,
             droneSystem,
             drillFx,
@@ -336,6 +347,7 @@ export class StarSystem extends Component {
         if (this.playerBody) {
             this.playerBody.setPlanet(ctx.planet);
             this.playerBody.buildingManager = ctx.buildingManager;
+            this.playerBody.splineConveyorSystem = ctx.splineConveyorSystem;
         }
         if (this.gridCursor) {
             this.gridCursor.setPlanetContext(ctx);
@@ -399,6 +411,11 @@ export class StarSystem extends Component {
             if (ctx.powerGrid) {
                 ctx.powerGrid._topologyDirty = true;
             }
+        }
+
+        // Сдвигаем сплайновые конвейеры этой планеты
+        if (ctx.splineConveyorSystem) {
+            ctx.splineConveyorSystem.shiftBy(delta);
         }
 
         // Сдвигаем дроны этой планеты
